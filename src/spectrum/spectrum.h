@@ -33,6 +33,7 @@ typedef struct spectrum_s {
     // Video timing and flash state
     uint32_t frame_count;
     bool flash_state;
+    bool ins_key_latched;
 
     // Output framebuffer pointer (TVC overlay format: 256x240, 128 bytes/line)
     uint8_t *framebuffer;

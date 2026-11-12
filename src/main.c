@@ -73,6 +73,7 @@ static volatile bool emu_running = false;
 static volatile uint8_t video_mode = 0;  // Default to Mode 0 (TVC Native Display, overlay off)
 static volatile uint8_t register_select = 0;
 static volatile uint8_t register_kbd_row = 0;
+static volatile bool core1_vsync_trigger = false;
 
 static uint gfx_offset;
 
@@ -182,6 +183,12 @@ void core1_entry(void) {
 
     while (1) {
         if (emu_running) {
+            // Wait for 50 Hz VSYNC trigger from Core 0
+            while (!core1_vsync_trigger && emu_running) {
+                tight_loop_contents();
+            }
+            core1_vsync_trigger = false;
+
             // Check for FIFO messages (e.g. reset command)
             while (multicore_fifo_rvalid()) {
                 uint32_t msg = multicore_fifo_pop_blocking();
@@ -196,11 +203,8 @@ void core1_entry(void) {
                 spectrum_update_tvc_keyboard(&spectrum, (uint8_t)r, tvc_kbd_matrix[r]);
             }
 
-            // Step 1 full Spectrum frame (20ms)
+            // Step 1 full Spectrum frame (69,888 cycles @ 3.5 MHz = 20ms)
             spectrum_step_frame(&spectrum);
-
-            // Synchronize with ~50Hz
-            sleep_us(50);
         } else {
             sleep_ms(10);
         }
@@ -238,6 +242,7 @@ static void prepare_for_start_gfx_pio(void) {
     pio_sm_restart(pio0, 0);
     pio_sm_exec(pio0, 0, pio_encode_jmp(gfx_offset));
     pio_sm_set_enabled(pio0, 0, true);
+    pio_sm_put_blocking(pio0, 0, 0x19750605); // Satisfies initial 'out NULL, 32'
 }
 
 int main(void) {
@@ -338,15 +343,26 @@ int main(void) {
             overlay_active = true;
         }
 
-        // Wait for VSYNC
+        // 1. Wait for TVC VSYNC pulse trailing edge (start of vertical retrace)
         while ((sio_hw->gpio_in & (1u << PIN_VSYNC)) != 0) { tight_loop_contents(); }
         while ((sio_hw->gpio_in & (1u << PIN_VSYNC)) == 0) { tight_loop_contents(); }
 
-        // Wait for active screen border
+        // Trigger Core 1 for exactly 1 Spectrum frame
+        core1_vsync_trigger = true;
+
+        // 2. Line 0: Pre-render and arm DMA BEFORE active BORDER begins
+        const uint8_t *src0 = &tvc_overlay_fb[0];
+        uint16_t *dst0 = (uint16_t *)line_buffer[0];
+        for (int i = 0; i < 128; i++) {
+            dst0[i] = nibble_table[src0[i]];
+        }
+        transfer_line_dma(line_buffer[0]);
+
+        // Wait for line 0 active border to begin (BORDER goes HIGH)
         while ((sio_hw->gpio_in & (1u << PIN_BORDER)) == 0) { tight_loop_contents(); }
 
-        // Display 240 active scanlines
-        for (int y = 0; y < 240; y++) {
+        // 3. Lines 1 to 239: Pipelined rendering
+        for (int y = 1; y < 240; y++) {
             int buf_idx = y & 1;
             const uint8_t *src = &tvc_overlay_fb[y * 128];
             uint16_t *dst = (uint16_t *)line_buffer[buf_idx];
@@ -355,12 +371,18 @@ int main(void) {
                 dst[i] = nibble_table[src[i]];
             }
 
+            // Arm DMA with line y while line y-1 is currently displaying on TV
             transfer_line_dma(line_buffer[buf_idx]);
 
-            // Synchronize with line border
+            // Wait for line y-1 active border to finish (right edge)
             while ((sio_hw->gpio_in & (1u << PIN_BORDER)) != 0) { tight_loop_contents(); }
+
+            // Wait for line y active border to begin (left edge)
             while ((sio_hw->gpio_in & (1u << PIN_BORDER)) == 0) { tight_loop_contents(); }
         }
+
+        // Wait for last line to finish active display
+        while ((sio_hw->gpio_in & (1u << PIN_BORDER)) != 0) { tight_loop_contents(); }
     }
 
     return 0;

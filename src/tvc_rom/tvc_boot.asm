@@ -6,7 +6,7 @@
 ;
 ; Az init rutin beallitja a kartya portjait es bejegyzi a TVC EXT vektorat.
 ; A TVC bekapcsolas utan a TVC BASIC promptba erkezik.
-; A felhasznalo az "EXT" parancs begepelesével elohozhatja a menut.
+; A felhasznalo az "EXT n" (ahol n a slot 0..3) parancssal hozza elo a menut.
 ;
 ; Menu opciok:
 ;   [1] Sinclair ZX Spectrum 48K inditasa (16-szin grafikus overlay)
@@ -238,9 +238,23 @@ ext_code:
 	ret
 
 ; ------------------------------------------------------------------------------
+; BILLENTYŰZET PUFFER ÜRÍTÉSE (RST 30h / $93, $91)
+; ------------------------------------------------------------------------------
+flush_keyboard:
+	rst $30
+	db $93                     ; Puffer tele / van billentyu? (C = $FF ha van)
+	inc a                      ; Ha A=$FF -> 0 (z flag)
+	ret z                      ; Nincs billentyu a pufferben
+	rst $30
+	db $91                     ; Kiolvassuk es eldobjuk
+	jr flush_keyboard
+
+; ------------------------------------------------------------------------------
 ; TVC SZÖVEGES MENÜ
 ; ------------------------------------------------------------------------------
 show_menu:
+	ei                         ; Biztositjuk a megszakitasokat az OS-nek
+	call flush_keyboard        ; Kiuritjuk a jatek kozben nyomott gombokat (pl. ESC)
 	ld hl, msg_menu
 	call print_cstring
 
@@ -270,7 +284,8 @@ show_menu:
 ; SPECTRUM EMULATOR INDITASA & OVERLAY BEKAPCSOLASA
 ; ------------------------------------------------------------------------------
 start_spectrum:
-	; Elmentjuk a stack pointert a visszatereshez
+	; Megszakitasok tiltasa az emulacio alatt (a TVC OS ne zavarja a matrixot)
+	di
 	ld (saved_sp), sp
 
 	; 1. Overlay bekapcsolasa (Mode 3: 16-szin grafikus overlay)
@@ -303,6 +318,7 @@ bridge_loop:
 	out ($03), a
 	in a, ($58)
 	cpl                        ; Invertaljuk: 1 = lenyomva
+	ld d, a                    ; D-ben taroljuk az aktualis sort
 
 	; Adjuk at az RP2350-nek
 	ld a, (card_base_port)
@@ -317,8 +333,7 @@ bridge_loop:
 	ld a, REG_EMU_KBD_DATA
 	out (c), a
 	inc c
-	in a, ($58)
-	cpl
+	ld a, d
 	out (c), a
 	dec c
 
@@ -365,9 +380,8 @@ bridge_loop:
 	; 3. Stack pointer visszaallitasa
 	ld sp, (saved_sp)
 
-	; 4. Visszateres a TVC menube
-	call show_menu
-	ret
+	; 4. Visszateres a TVC menube (JP a CALL helyett, nincs veremnovekedes!)
+	jp show_menu
 
 .no_exit:
 	; Rovid kesleltetes (~10 ms)
@@ -409,7 +423,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================================\r\n"
-	db "   TVC256k++ MULTI-EMULATOR  v0.1.3\r\n"
+	db "   TVC256k++ MULTI-EMULATOR  v0.1.4\r\n"
 	db " ========================================\r\n\r\n"
 	db "  [1] Sinclair ZX Spectrum 48K\r\n"
 	db "  [2] Return to TVC BASIC\r\n\r\n"

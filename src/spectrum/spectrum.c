@@ -106,16 +106,14 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
     uint8_t r8 = spec->tvc_rows[8];
     uint8_t r9 = spec->tvc_rows[9];
 
-    // Reset shortcut: ALT + ESC
-    if ((r0 & 0x01) && (r9 & 0x40)) {
-        spectrum_reset(spec);
-        return;
-    }
-
-    // INS: Quick load embedded Pooyan snapshot
+    // INS: Quick load embedded Pooyan snapshot (edge triggered)
     if (r0 & 0x02) {
-        spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
-        return;
+        if (!spec->ins_key_latched) {
+            spec->ins_key_latched = true;
+            spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
+        }
+    } else {
+        spec->ins_key_latched = false;
     }
 
     // Modifiers
