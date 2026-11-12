@@ -19,7 +19,8 @@ void commander_toggle(void);
 #define COMMANDER_MODE_SPECTRUM 0 // .SNA / .Z80 snapshots
 #define COMMANDER_MODE_GAMEBOY  1 // .GB / .GBC ROMs (into PSRAM)
 #define COMMANDER_MODE_PRIMO    2 // .PTP tapes (into PSRAM) / .PP quickload
-#define COMMANDER_MODE_COUNT    3
+#define COMMANDER_MODE_HT1080Z  3 // .CAS tapes (into PSRAM) / .CMD programs
+#define COMMANDER_MODE_COUNT    4
 void commander_open_mode(int mode);
 int commander_mode(void);
 

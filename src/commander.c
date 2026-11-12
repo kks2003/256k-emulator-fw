@@ -5,6 +5,7 @@
 #include "gameboy.h"
 #include "emu_mem.h"
 #include "primo/primo.h"
+#include "ht1080z/ht1080z.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -34,7 +35,7 @@ static char status_msg[32] = "";
 // What the Commander loads: Spectrum snapshots or Game Boy ROMs.
 // Each mode remembers its own folder.
 static int mode = COMMANDER_MODE_SPECTRUM;
-static char saved_path[COMMANDER_MODE_COUNT][128] = { "0:/", "0:/", "0:/" };
+static char saved_path[COMMANDER_MODE_COUNT][128] = { "0:/", "0:/", "0:/", "0:/" };
 
 static bool has_extension(const char *name, const char *ext);
 
@@ -44,6 +45,9 @@ static bool is_listed_file(const char *name) {
     }
     if (mode == COMMANDER_MODE_PRIMO) {
         return has_extension(name, ".ptp") || has_extension(name, ".pp");
+    }
+    if (mode == COMMANDER_MODE_HT1080Z) {
+        return has_extension(name, ".cas") || has_extension(name, ".cmd");
     }
     return has_extension(name, ".sna") || has_extension(name, ".z80");
 }
@@ -240,13 +244,16 @@ static void load_gameboy_rom(const char *path) {
     commander_close();
 }
 
-// Primo: .PTP tape image (into PSRAM, played by LOAD) or .PP quickload
-static void load_primo_file(const char *path, const char *name) {
+// Primo (.PTP / .PP) and HT-1080Z (.CAS / .CMD): tape images go to PSRAM
+// and are played by the machine's own LOAD / CLOAD; programs start at once.
+static void load_tape_or_program(const char *path, const char *name) {
     size_t size = 0;
     const char *err;
-    if (has_extension(name, ".ptp")) {
+    bool is_tape = has_extension(name, ".ptp") || has_extension(name, ".cas");
+    if (is_tape) {
         if (!load_file_to_psram(path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
-        err = primo_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
+        err = (mode == COMMANDER_MODE_PRIMO) ? primo_insert_tape(emu_psram(EMU_PSRAM_TAPE), size)
+                                             : ht1080z_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
     } else {
         FIL fil;
         UINT got = 0;
@@ -261,7 +268,8 @@ static void load_primo_file(const char *path, const char *name) {
             set_status(too_big ? "Tul nagy .PP fajl" : "Olvasasi hiba");
             return;
         }
-        err = primo_quickload(sna_buffer, got);
+        err = (mode == COMMANDER_MODE_PRIMO) ? primo_quickload(sna_buffer, got)
+                                             : ht1080z_load_cmd(sna_buffer, got);
     }
     if (err) {
         set_status("%s", err);
@@ -313,8 +321,8 @@ static void load_selected_file(spectrum_t *spec) {
         load_gameboy_rom(full_path);
         return;
     }
-    if (mode == COMMANDER_MODE_PRIMO) {
-        load_primo_file(full_path, file_names[selected_idx]);
+    if (mode == COMMANDER_MODE_PRIMO || mode == COMMANDER_MODE_HT1080Z) {
+        load_tape_or_program(full_path, file_names[selected_idx]);
         return;
     }
 
@@ -481,11 +489,13 @@ void commander_render(uint8_t *fb) {
         "+--- USB COMMANDER (PENDRIVE) ---+",
         "+--- USB COMMANDER (GAME BOY) ---+",
         "+--- USB COMMANDER (PRIMO) ------+",
+        "+--- USB COMMANDER (HT-1080Z) ---+",
     };
     static const char *const empty_msgs[COMMANDER_MODE_COUNT] = {
         "  A mappa ures (.SNA/.Z80)       ",
         "  A mappa ures (.GB/.GBC)        ",
         "  A mappa ures (.PTP/.PP)        ",
+        "  A mappa ures (.CAS/.CMD)       ",
     };
     draw_string(fb, 1, 1, titles[mode], c_title, c_bg, 30);
 

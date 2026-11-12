@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.5.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.6.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -26,6 +26,7 @@ A TVC számítógép ebben a felállásban egy intelligens „retro terminálké
 | **ColecoVision / Sega SG-1000** | 256 × 192 | 100% pixel-pontos | 🟡 Tervezett |
 | **Commodore VIC-20** | 176 × 184 | Kényelmesen elfér a 256 pixelben | 🟡 Tervezett |
 | **Microkey Primo A-64** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti (ROM a pendrive-ról) |
+| **HT-1080Z** | 384 × 192 → 256 × 192 | 4 pixeles karaktercellák | 🟠 Kísérleti (ROM a pendrive-ról) |
 
 ---
 
@@ -118,6 +119,14 @@ Microkey Primo A-64/B-64 emuláció (2,5 MHz Z80, 48 kB RAM, 256×192 fekete-feh
 
 - **Programok:** LOCK → USB Commander (Primo mód). `.PTP` szalagkép: kiválasztás után a Primón `LOAD` – a szalag magától indul, amikor a Primo olvasni kezdi, és gyorsítva (8×) töltődik. `.PP` fájl: azonnal betöltődik és elindul.
 - **Billentyűk:** felirat szerint (a magyar ékezetes betűk is), DEL = CLS, ESC = BRK, ALT = UPPER, CTRL = CTR; a botkormány a kurzorbillentyűket adja, a tűz a SPACE-t.
+
+### 🇭🇺 HT-1080Z (menü [6])
+
+A HT-1080Z (TRS-80 Model I / System-80 kompatibilis iskolaszámítógép) emulációja: 1,77 MHz Z80, Level II BASIC, 48 kB RAM, 64×16 szöveg 2×3-as blokkgrafikával. A ROM-okat a pendrive `/roms` mappájából tölti: `ht1080z.rom` (14 kB: 3001+3002+3003+z13 egymás után) és opcionálisan `ht1080z_chr.rom` (2 kB karaktergenerátor; nélküle a Spectrum betűkészlete látszik).
+
+- **Kép:** a 384 pixel széles képet 4 pixeles karaktercellákkal mutatja (64 oszlop = 256 pixel; a betűk középső két oszlopa összeolvad), 32 oszlopos módban 8 pixeles cellákkal.
+- **Programok:** LOCK → USB Commander (HT-1080Z mód). `.CAS` szalagkép: a HT-n `CLOAD` (BASIC) vagy `SYSTEM` (gépi kód) – a szalag a kazettamotorral indul és áll, gyorsítva (8×). `.CMD` fájl: azonnal betöltődik és elindul.
+- **Billentyűk:** felirat szerint; DEL = ←, ESC = BREAK, CTRL = CLEAR; a botkormány a nyilakat adja, a tűz a SPACE-t.
 
 ---
 
