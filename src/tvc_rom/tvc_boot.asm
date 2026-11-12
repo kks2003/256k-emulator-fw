@@ -326,31 +326,25 @@ bridge_loop:
 	inc e
 	djnz .scan_row
 
-	; Vizsgaljuk az ALT + ESC kilepesi kombinaciot
-	; Sor 0: bit 0 = ESC
-	; Sor 9: bit 6 = ALT
+	; Vizsgaljuk az ALT + ESC kilepesi kombinaciot (mindketto a 7. sorban van!)
+	; Row 7: Bit 0 = ALT ($01), Bit 3 = ESC ($08) -> maszk: $09
 	ld a, (slot_mem_bits)
-	out ($03), a               ; Sor 0
-	in a, ($58)
-	cpl
-	bit 0, a                   ; ESC lenyomva?
-	jr z, .no_exit
-
-	ld a, (slot_mem_bits)
-	or 9                       ; Sor 9
+	or 7                       ; Sor 7 kivalasztasa
 	out ($03), a
 	in a, ($58)
 	cpl
-	bit 6, a                   ; ALT lenyomva?
-	jr z, .no_exit
+	and $09                    ; ALT es ESC bitek
+	cp $09                     ; Mindketto le van nyomva egyszerre?
+	jr nz, .no_exit
 
-	; ALT+ESC lenyomva -> Varjuk meg, amig felengedik az ESC-et!
+	; ALT+ESC lenyomva -> Varjuk meg, amig felengedik az ESC-et vagy ALT-ot!
 .wait_esc_up:
 	ld a, (slot_mem_bits)
+	or 7
 	out ($03), a
 	in a, ($58)
 	cpl
-	bit 0, a
+	and $09
 	jr nz, .wait_esc_up
 
 	; Kilepes az emulatorbol vissza a menube!
@@ -418,7 +412,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================================\r\n"
-	db "   TVC256k++ MULTI-EMULATOR  v0.1.6\r\n"
+	db "   TVC256k++ MULTI-EMULATOR  v0.1.7\r\n"
 	db " ========================================\r\n\r\n"
 	db "  [1] Sinclair ZX Spectrum 48K\r\n"
 	db "  [2] Return to TVC BASIC\r\n\r\n"

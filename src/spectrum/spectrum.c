@@ -104,10 +104,9 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
     uint8_t r6 = spec->tvc_rows[6];
     uint8_t r7 = spec->tvc_rows[7];
     uint8_t r8 = spec->tvc_rows[8];
-    uint8_t r9 = spec->tvc_rows[9];
 
-    // INS: Quick load embedded Pooyan snapshot (edge triggered)
-    if (r0 & 0x02) {
+    // INS (Row 8, Bit 0): Quick load embedded Pooyan snapshot (edge triggered)
+    if (r8 & 0x01) {
         if (!spec->ins_key_latched) {
             spec->ins_key_latched = true;
             spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
@@ -117,92 +116,97 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
     }
 
     // Modifiers
-    bool shift = (r0 & 0x10) || (r0 & 0x20); // TVC Left/Right SHIFT -> CAPS SHIFT
-    bool ctrl  = (r0 & 0x04) != 0;            // TVC CTRL -> SYMBOL SHIFT
-    bool alt   = (r0 & 0x40) != 0;            // TVC ALT -> SYMBOL SHIFT
+    // TVC SHIFT: Row 6, Bit 3
+    if (r6 & 0x08) spec_press_key(spec, 0, 0); // Caps Shift
 
-    if (shift) spec_press_key(spec, 0, 0); // Caps Shift
-    if (ctrl || alt) spec_press_key(spec, 7, 1); // Symbol Shift
+    // TVC CTRL: Row 7, Bit 4 | ALT: Row 7, Bit 0
+    if ((r7 & 0x10) || (r7 & 0x01)) spec_press_key(spec, 7, 1); // Symbol Shift
 
-    // ESC -> BREAK (Caps Shift + Space)
-    if (r0 & 0x01) {
+    // TVC ESC (Row 7, Bit 3) -> BREAK (Caps Shift + Space)
+    if (r7 & 0x08) {
         spec_press_key(spec, 0, 0); // Caps Shift
         spec_press_key(spec, 7, 0); // Space
     }
 
-    // DEL -> DELETE (Caps Shift + 0)
-    if (r0 & 0x08) {
+    // TVC DEL (Row 5, Bit 0) -> DELETE (Caps Shift + 0)
+    if (r5 & 0x01) {
         spec_press_key(spec, 0, 0); // Caps Shift
         spec_press_key(spec, 4, 0); // 0
     }
 
-    // RETURN -> ENTER
-    if (r5 & 0x01) spec_press_key(spec, 6, 0); // Enter
-    if (r9 & 0x20) spec_press_key(spec, 7, 0); // Space
+    // TVC RETURN / ENTER (Row 5, Bit 4) -> ENTER
+    if (r5 & 0x10) spec_press_key(spec, 6, 0); // Enter
 
-    // TVC Built-in Joystick -> Kempston Joystick + Cursor Keys
-    if (r8 & 0x01) { // Up
+    // TVC SPACE (Row 7, Bit 5) -> SPACE
+    if (r7 & 0x20) spec_press_key(spec, 7, 0); // Space
+
+    // TVC Built-in Joystick (Row 8) -> Kempston Joystick + Cursor Keys
+    if (r8 & 0x02) { // UP (Bit 1) -> Kempston UP / Cursor 7
         spec->kempston_joy |= 0x08;
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 3); // 7 (Up)
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 3); // 7
     }
-    if (r8 & 0x02) { // Down
+    if (r8 & 0x04) { // DOWN (Bit 2) -> Kempston DOWN / Cursor 6
         spec->kempston_joy |= 0x04;
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 4); // 6 (Down)
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 4); // 6
     }
-    if (r8 & 0x04) { // Left
+    if (r8 & 0x40) { // LEFT (Bit 6) -> Kempston LEFT / Cursor 5
         spec->kempston_joy |= 0x02;
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 3, 4); // 5 (Left)
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 3, 4); // 5
     }
-    if (r8 & 0x08) { // Right
+    if (r8 & 0x20) { // RIGHT (Bit 5) -> Kempston RIGHT / Cursor 8
         spec->kempston_joy |= 0x01;
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 2); // 8 (Right)
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 2); // 8
     }
-    if (r8 & 0x10) { // Fire
+    if (r8 & 0x08) { // FIRE (Bit 3) -> Kempston FIRE / Space
         spec->kempston_joy |= 0x10;
         spec_press_key(spec, 7, 0); // Space
     }
 
-    // Numbers 0..9
-    if (r1 & 0x01) spec_press_key(spec, 3, 0); // 1
-    if (r1 & 0x02) spec_press_key(spec, 3, 1); // 2
-    if (r1 & 0x04) spec_press_key(spec, 3, 2); // 3
-    if (r1 & 0x08) spec_press_key(spec, 3, 3); // 4
-    if (r1 & 0x10) spec_press_key(spec, 3, 4); // 5
-    if (r1 & 0x20) spec_press_key(spec, 4, 4); // 6
-    if (r1 & 0x40) spec_press_key(spec, 4, 3); // 7
-    if (r1 & 0x80) spec_press_key(spec, 4, 2); // 8
-    if (r2 & 0x01) spec_press_key(spec, 4, 1); // 9
-    if (r2 & 0x02) spec_press_key(spec, 4, 0); // 0
+    // Numbers (0..9)
+    if (r0 & 0x40) spec_press_key(spec, 3, 0); // 1 (Row 0, Bit 6)
+    if (r0 & 0x04) spec_press_key(spec, 3, 1); // 2 (Row 0, Bit 2)
+    if (r0 & 0x02) spec_press_key(spec, 3, 2); // 3 (Row 0, Bit 1)
+    if (r0 & 0x80) spec_press_key(spec, 3, 3); // 4 (Row 0, Bit 7)
+    if (r0 & 0x01) spec_press_key(spec, 3, 4); // 5 (Row 0, Bit 0)
+    if (r0 & 0x10) spec_press_key(spec, 4, 4); // 6 (Row 0, Bit 4)
+    if (r1 & 0x80) spec_press_key(spec, 4, 3); // 7 (Row 1, Bit 7)
+    if (r1 & 0x02) spec_press_key(spec, 4, 2); // 8 (Row 1, Bit 1)
+    if (r1 & 0x04) spec_press_key(spec, 4, 1); // 9 (Row 1, Bit 2)
+    if (r0 & 0x08) spec_press_key(spec, 4, 0); // 0 (Row 0, Bit 3)
 
-    // Letters (Hungarian QWERTZ mapping)
-    if (r2 & 0x08) spec_press_key(spec, 2, 0); // Q
-    if (r2 & 0x10) spec_press_key(spec, 2, 1); // W
-    if (r2 & 0x20) spec_press_key(spec, 2, 2); // E
-    if (r2 & 0x40) spec_press_key(spec, 2, 3); // R
-    if (r2 & 0x80) spec_press_key(spec, 2, 4); // T
-    if (r3 & 0x01) spec_press_key(spec, 1, 0); // Z (top row next to T)
-    if (r3 & 0x02) spec_press_key(spec, 5, 4); // U
-    if (r3 & 0x04) spec_press_key(spec, 5, 3); // I
-    if (r3 & 0x08) spec_press_key(spec, 5, 2); // O
-    if (r3 & 0x10) spec_press_key(spec, 5, 1); // P
+    // Letters (Hungarian TVC matrix mapping)
+    // Top row
+    if (r2 & 0x40) spec_press_key(spec, 2, 0); // Q (Row 2, Bit 6)
+    if (r2 & 0x04) spec_press_key(spec, 2, 1); // W (Row 2, Bit 2)
+    if (r2 & 0x02) spec_press_key(spec, 2, 2); // E (Row 2, Bit 1)
+    if (r2 & 0x80) spec_press_key(spec, 2, 3); // R (Row 2, Bit 7)
+    if (r2 & 0x01) spec_press_key(spec, 2, 4); // T (Row 2, Bit 0)
+    if (r6 & 0x40) spec_press_key(spec, 5, 4); // Y (Row 6, Bit 6)
+    if (r3 & 0x80) spec_press_key(spec, 5, 3); // U (Row 3, Bit 7)
+    if (r3 & 0x02) spec_press_key(spec, 5, 2); // I (Row 3, Bit 1)
+    if (r3 & 0x04) spec_press_key(spec, 5, 1); // O (Row 3, Bit 2)
+    if (r3 & 0x40) spec_press_key(spec, 5, 0); // P (Row 3, Bit 6)
 
-    if (r4 & 0x02) spec_press_key(spec, 1, 0); // A
-    if (r4 & 0x04) spec_press_key(spec, 1, 1); // S
-    if (r4 & 0x08) spec_press_key(spec, 1, 2); // D
-    if (r4 & 0x10) spec_press_key(spec, 1, 3); // F
-    if (r4 & 0x20) spec_press_key(spec, 1, 4); // G
-    if (r4 & 0x40) spec_press_key(spec, 6, 4); // H
-    if (r4 & 0x80) spec_press_key(spec, 6, 3); // J
-    if (r5 & 0x08) spec_press_key(spec, 6, 2); // K
-    if (r5 & 0x10) spec_press_key(spec, 6, 1); // L
+    // Middle row
+    if (r4 & 0x40) spec_press_key(spec, 1, 0); // A (Row 4, Bit 6)
+    if (r4 & 0x04) spec_press_key(spec, 1, 1); // S (Row 4, Bit 2)
+    if (r4 & 0x02) spec_press_key(spec, 1, 2); // D (Row 4, Bit 1)
+    if (r4 & 0x80) spec_press_key(spec, 1, 3); // F (Row 4, Bit 7)
+    if (r4 & 0x01) spec_press_key(spec, 1, 4); // G (Row 4, Bit 0)
+    if (r4 & 0x10) spec_press_key(spec, 6, 4); // H (Row 4, Bit 4)
+    if (r5 & 0x80) spec_press_key(spec, 6, 3); // J (Row 5, Bit 7)
+    if (r5 & 0x02) spec_press_key(spec, 6, 2); // K (Row 5, Bit 1)
+    if (r5 & 0x04) spec_press_key(spec, 6, 1); // L (Row 5, Bit 2)
 
-    if (r6 & 0x02) spec_press_key(spec, 5, 0); // Y (bottom row next to X)
-    if (r6 & 0x04) spec_press_key(spec, 0, 2); // X
-    if (r6 & 0x08) spec_press_key(spec, 0, 3); // C
-    if (r6 & 0x10) spec_press_key(spec, 0, 4); // V
-    if (r6 & 0x20) spec_press_key(spec, 7, 4); // B
-    if (r6 & 0x40) spec_press_key(spec, 7, 3); // N
-    if (r6 & 0x80) spec_press_key(spec, 7, 2); // M
+    // Bottom row
+    if (r2 & 0x10) spec_press_key(spec, 0, 1); // Z (Row 2, Bit 4)
+    if (r6 & 0x04) spec_press_key(spec, 0, 2); // X (Row 6, Bit 2)
+    if (r6 & 0x02) spec_press_key(spec, 0, 3); // C (Row 6, Bit 1)
+    if (r6 & 0x80) spec_press_key(spec, 0, 4); // V (Row 6, Bit 7)
+    if (r6 & 0x01) spec_press_key(spec, 7, 4); // B (Row 6, Bit 0)
+    if (r6 & 0x10) spec_press_key(spec, 7, 3); // N (Row 6, Bit 4)
+    if (r7 & 0x80) spec_press_key(spec, 7, 2); // M (Row 7, Bit 7)
+}
 }
 
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size) {
