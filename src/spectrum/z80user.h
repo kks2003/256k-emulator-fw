@@ -44,8 +44,10 @@ extern "C" {
 #define Z80_READ_WORD_INTERRUPT(address, x) Z80_READ_WORD((address), (x))
 #define Z80_WRITE_WORD_INTERRUPT(address, x) Z80_WRITE_WORD((address), (x))
 
+// Note: uses z80emu's local elapsed_cycles (in scope at every IN instruction)
 #define Z80_INPUT_BYTE(port, x) \
     do { \
+        Z80_BUS->in_cycles = elapsed_cycles; \
         (x) = Z80_BUS->in(Z80_BUS, (uint16_t)(port)); \
     } while (0)
 

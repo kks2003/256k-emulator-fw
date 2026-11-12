@@ -17,6 +17,7 @@
 #include "commander.h"
 #include "fw_select.h"
 #include "gameboy.h"
+#include "primo/primo.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -105,7 +106,7 @@ static volatile bool core0_vsync_trigger = false;
 static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
 
 // Which emulator runs while emu_running (Core 0 only)
-typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY } emu_kind_t;
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO } emu_kind_t;
 static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
@@ -367,6 +368,17 @@ static void stop_audio(void) {
     pwm_set_gpio_level(PIN_SOUND_HI, 128);
 }
 
+// The emulators share the machine RAM (emu_mem.h): the Spectrum is set up
+// from scratch (ROM included) whenever it is started.
+static void restart_spectrum(void) {
+    spectrum_init(&spectrum, tvc_overlay_fb[fb_render_idx]);
+    spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
+}
+
+static void fill_silence(uint32_t *buf) {
+    for (int i = 0; i < AUDIO_SAMPLES_PER_FRAME; i++) buf[i] = (128u << 16) | 128u;
+}
+
 // Executes the command the TVC wrote to REG_EMU_COMMAND (runs on Core 0).
 static void process_emu_command(void) {
     uint8_t cmd = pending_emu_cmd;
@@ -381,16 +393,27 @@ static void process_emu_command(void) {
             break;
         case 1: // ZX Spectrum 48K BASIC
             emu_kind = EMU_KIND_SPECTRUM;
-            spectrum_reset(&spectrum);
+            restart_spectrum();
             commander_close();
             emu_running = true;
             break;
         case 4: // USB Commander
             emu_kind = EMU_KIND_SPECTRUM;
-            spectrum_reset(&spectrum);
+            restart_spectrum();
             commander_open_mode(COMMANDER_MODE_SPECTRUM);
             emu_running = true;
             break;
+        case 6: { // Microkey Primo (ROM from the pendrive, see primo/primo.h)
+            emu_kind = EMU_KIND_PRIMO;
+            const char *err = primo_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            commander_close();
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_PRIMO);
+                commander_set_status(err);
+            }
+            emu_running = true;
+            break;
+        }
         case 5: // Nintendo Game Boy (ROM from the pendrive, see gameboy.h)
             emu_kind = EMU_KIND_GAMEBOY;
             stop_audio(); // no Game Boy sound yet
@@ -606,8 +629,19 @@ int main(void) {
 
             if (commander_is_active()) {
                 // USB Commander active: update UI and render over display
+                fill_silence(audio_buffers[audio_render_buf_idx]);
                 commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
-                commander_render(tvc_overlay_fb[fb_render_idx]);
+                if (commander_is_active()) {
+                    commander_render(tvc_overlay_fb[fb_render_idx]);
+                } else if (emu_kind == EMU_KIND_PRIMO) {
+                    // Commander closed: clear its leftovers in the border
+                    memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
+                    memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
+                }
+            } else if (emu_kind == EMU_KIND_PRIMO) {
+                primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                    audio_buffers[audio_render_buf_idx],
+                                    (const uint8_t *)tvc_kbd_matrix);
             } else {
                 // Normal game running
                 spectrum_update_tvc_keyboard(&spectrum, (const uint8_t *)tvc_kbd_matrix);

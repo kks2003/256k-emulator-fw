@@ -1,6 +1,6 @@
 #include "gameboy.h"
 #include "commander.h"
-#include "../orig-fw/tvc256kpp/psram.h" // PSRAM driver of the original firmware (GPL-3.0-or-later)
+#include "emu_mem.h"
 
 #include <string.h>
 #include "pico/stdlib.h"
@@ -10,11 +10,9 @@
 #define ENABLE_LCD 1
 #include "peanut_gb.h"
 
-// PSRAM layout
-#define GB_ROM_OFFSET      0x000000u
-#define GB_ROM_MAX_SIZE    (6u << 20)  // 6 MB (largest DMG carts are 4 MB)
-#define GB_CART_RAM_OFFSET (7u << 20)
-#define GB_CART_RAM_MAX    (128u << 10)
+// PSRAM layout (emu_mem.h)
+#define GB_ROM_MAX_SIZE    EMU_PSRAM_GB_ROM_MAX  // 6 MB (largest DMG carts are 4 MB)
+#define GB_CART_RAM_MAX    EMU_PSRAM_GB_CART_MAX
 
 // Screen placement in the 256x240 overlay (4 bpp, 2 pixels per byte)
 #define GB_LCD_W  160
@@ -74,9 +72,9 @@ static void gb_lcd_draw_line(struct gb_s *g, const uint8_t *pixels, const uint_f
 
 // -----------------------------------------------------------------------------
 bool gameboy_init_hw(void) {
-    psram_ok = (psram_setup() == 0) && (psram_size() >= GB_CART_RAM_OFFSET + GB_CART_RAM_MAX);
-    rom = (uint8_t *)(PSRAM_BASE + GB_ROM_OFFSET);
-    cart_ram = (uint8_t *)(PSRAM_BASE + GB_CART_RAM_OFFSET);
+    psram_ok = emu_psram_init();
+    rom = emu_psram(EMU_PSRAM_GB_ROM);
+    cart_ram = emu_psram(EMU_PSRAM_GB_CART_RAM);
     return psram_ok;
 }
 

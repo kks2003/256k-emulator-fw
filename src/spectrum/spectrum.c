@@ -1,4 +1,5 @@
 #include "spectrum.h"
+#include "emu_mem.h"
 #include "spectrum_ula.h"
 #include "spectrum_rom.h"
 #include "commander.h"
@@ -62,6 +63,8 @@ static void spec_bus_out(z80_bus_t *bus, uint16_t port, uint8_t val, int cycles)
 void spectrum_init(spectrum_t *spec, uint8_t *framebuffer) {
     memset(spec, 0, sizeof(*spec));
     spec->framebuffer = framebuffer;
+    spec->memory = emu_machine_ram();
+    memset(spec->memory, 0, 0x10000);
 
     // Load Sinclair 48K ROM to 0x0000-0x3FFF
     memcpy(spec->memory, sinclair_48k_rom, sizeof(sinclair_48k_rom));

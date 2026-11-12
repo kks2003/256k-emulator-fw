@@ -45,13 +45,16 @@ add_executable(256k-emulator-fw
     src/commander.c
     src/fw_select.c
     src/gameboy.c
+    src/emu_mem.c
+    src/sysrom.c
+    src/primo/primo.c
     orig-fw/tvc256kpp/psram.c
     ${PICO_TINYUSB_PATH}/src/portable/raspberrypi/pio_usb/hcd_pio_usb.c
     ${LITTLEFS_SRC}
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.4.1")
+pico_set_program_version(256k-emulator-fw "0.5.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 

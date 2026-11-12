@@ -1,0 +1,391 @@
+// Microkey Primo A-64 / B-64 emulation.
+// Hardware description (memory map, I/O ports, keyboard matrix, .ptp/.pp
+// formats) after MAME: src/mame/microkey/primo.cpp, primo_m.cpp and
+// src/lib/formats/primoptp.cpp (BSD-3-Clause, Krzysztof Strzecha).
+
+#include "primo.h"
+#include "z80emu.h"
+#include "z80bus.h"
+#include "emu_mem.h"
+#include "sysrom.h"
+#include "beeper.h"
+#include "commander.h"
+
+#include <string.h>
+
+#define PRIMO_CLOCK            2500000
+#define PRIMO_CYCLES_PER_FRAME (PRIMO_CLOCK / 50)          // 50000
+#define PRIMO_VBLANK_CYCLES    (PRIMO_CLOCK / 400)         // 2.5 ms
+#define PRIMO_TURBO_FRAMES     8   // frames per TVC frame while the tape plays
+
+// Video RAM (A-64/B-64): primary page 0xE800, secondary 0xC800
+#define PRIMO_VRAM_PRIMARY   0xE800
+#define PRIMO_VRAM_SECONDARY 0xC800
+
+#define FB_STRIDE 128
+#define FB_TOP    24   // (240 - 192) / 2
+
+typedef struct {
+    z80_bus_t bus;          // must be first (z80emu context)
+    Z80_STATE cpu;
+    uint8_t *mem;           // 64 kB: ROM 0x0000-0x3FFF, RAM 0x4000-0xFFFF
+    bool nmi_enabled;
+    uint16_t vram;
+    beeper_t beeper;
+    uint32_t *audio;        // audio buffer of the current frame (or NULL)
+    uint32_t frame_start;   // absolute CPU cycle of the current frame start
+    uint64_t keys;          // pressed Primo keys (bit n = key n, see keymap)
+} primo_t;
+
+static primo_t pr;
+static bool ready = false;
+static bool lock_latched = true;
+
+// -----------------------------------------------------------------------------
+// Virtual tape (.ptp): generated on the fly, as MAME's primoptp.cpp does.
+// The tape only runs while the Primo reads the tape input (LOAD), so there is
+// no need to press "play" at the right moment.
+// -----------------------------------------------------------------------------
+#define TAPE_BIT1_HALF  780     // 312 us at 2.5 MHz
+#define TAPE_BIT0_HALF  2340    // 3 * TAPE_BIT1_HALF
+#define TAPE_PAUSE      226757  // 2000 samples at 22050 Hz
+
+enum { TP_IDLE, TP_PAUSE, TP_FILE_PILOT, TP_BLOCK_PILOT, TP_BLOCK_SYNC, TP_BLOCK_DATA, TP_END };
+
+typedef struct {
+    const uint8_t *data;
+    uint32_t size;
+    bool loaded, playing;
+    int read_this_frame;
+    uint32_t origin;        // absolute CPU cycle where tape time 0 is
+    uint32_t paused_at;     // tape time when paused
+    uint32_t seg_end;       // tape time where the current segment ends
+    uint8_t level;          // 0: zero/low (input bit set), 1: high
+
+    // generator
+    int phase;
+    uint32_t file_pos;      // offset of the current file in data
+    uint32_t file_end;
+    uint32_t block_pos, block_end;
+    int count;              // bytes left in the current pilot
+    uint8_t byte;
+    int bit;                // 7..0
+    int half;               // 0: high half, 1: low half
+} tape_t;
+
+static tape_t tape;
+
+// Load the next byte to send; returns false at the end of the tape
+static bool tape_next_byte(void) {
+    for (;;) {
+        switch (tape.phase) {
+            case TP_FILE_PILOT:
+                if (tape.count-- > 0) { tape.byte = 0xAA; return true; }
+                tape.block_pos = tape.file_pos + 3;
+                tape.phase = TP_BLOCK_PILOT;
+                tape.count = 96;
+                continue;
+            case TP_BLOCK_PILOT:
+                if (tape.block_pos + 3 > tape.file_end) {
+                    // file done: next file (pause first)
+                    tape.file_pos = tape.file_end;
+                    if (tape.file_pos + 3 > tape.size) { tape.phase = TP_END; return false; }
+                    tape.phase = TP_PAUSE;
+                    return false;
+                }
+                if (tape.count-- > 0) { tape.byte = 0xFF; return true; }
+                tape.phase = TP_BLOCK_SYNC;
+                tape.count = 3;
+                continue;
+            case TP_BLOCK_SYNC:
+                if (tape.count-- > 0) { tape.byte = 0xD3; return true; }
+                {
+                    uint32_t bsize = tape.data[tape.block_pos + 1] | (tape.data[tape.block_pos + 2] << 8);
+                    tape.block_pos += 3;
+                    tape.block_end = tape.block_pos + bsize;
+                    if (tape.block_end > tape.file_end) tape.block_end = tape.file_end;
+                }
+                tape.phase = TP_BLOCK_DATA;
+                continue;
+            case TP_BLOCK_DATA:
+                if (tape.block_pos < tape.block_end) { tape.byte = tape.data[tape.block_pos++]; return true; }
+                tape.phase = TP_BLOCK_PILOT;
+                tape.count = 96;
+                continue;
+            default:
+                return false;
+        }
+    }
+}
+
+// Advance to the next segment (half bit or pause); sets level, returns duration
+static uint32_t tape_next_segment(void) {
+    if (tape.phase == TP_PAUSE) {
+        uint32_t fsize = tape.data[tape.file_pos + 1] | (tape.data[tape.file_pos + 2] << 8);
+        tape.file_end = tape.file_pos + fsize;
+        if (fsize < 3 || tape.file_end > tape.size) tape.file_end = tape.size;
+        tape.phase = TP_FILE_PILOT;
+        tape.count = 512;
+        tape.bit = -1;
+        tape.half = 1;
+        tape.level = 0;
+        return TAPE_PAUSE;
+    }
+    if (tape.phase == TP_END || tape.phase == TP_IDLE) {
+        tape.level = 0;
+        return 0xFFFFFFFFu / 2;
+    }
+    if (tape.half == 1) {           // start the next bit
+        if (tape.bit <= 0) {
+            if (!tape_next_byte()) {
+                if (tape.phase == TP_PAUSE) return tape_next_segment();
+                tape.level = 0;
+                return 0xFFFFFFFFu / 2;
+            }
+            tape.bit = 8;
+        }
+        tape.bit--;
+        tape.half = 0;
+        tape.level = 1;
+    } else {
+        tape.half = 1;
+        tape.level = 0;
+    }
+    return ((tape.byte >> tape.bit) & 1) ? TAPE_BIT1_HALF : TAPE_BIT0_HALF;
+}
+
+static void tape_rewind(void) {
+    tape.phase = TP_PAUSE;
+    tape.file_pos = 0;
+    tape.playing = false;
+    tape.paused_at = 0;
+    tape.seg_end = tape_next_segment();
+}
+
+// Tape input level at absolute CPU cycle `now` (1 = input bit set)
+static uint8_t tape_input(uint32_t now) {
+    if (!tape.loaded) return 1;
+    tape.read_this_frame++;
+    if (!tape.playing) {
+        tape.playing = true;
+        tape.origin = now - tape.paused_at;
+    }
+    uint32_t t = now - tape.origin;
+    while (t >= tape.seg_end) {
+        uint32_t d = tape_next_segment();
+        tape.seg_end += d;
+        if (d >= 0xFFFFFFFFu / 2) { tape.seg_end = 0xFFFFFFFFu; break; }
+    }
+    return tape.level ? 0 : 1;
+}
+
+static void tape_end_frame(uint32_t now) {
+    if (tape.playing && tape.read_this_frame == 0) {
+        tape.playing = false;
+        tape.paused_at = now - tape.origin;
+    }
+    tape.read_this_frame = 0;
+}
+
+static bool tape_running(void) {
+    return tape.loaded && tape.playing && tape.phase != TP_END;
+}
+
+// -----------------------------------------------------------------------------
+// I/O
+// -----------------------------------------------------------------------------
+static uint8_t primo_in(z80_bus_t *bus, uint16_t port) {
+    primo_t *p = (primo_t *)bus;
+    uint8_t lo = port & 0xFF;
+    if (lo < 0x40) {
+        uint8_t data = 0;
+        if (bus->in_cycles < PRIMO_VBLANK_CYCLES) data |= 0x20;            // VBLANK
+        if (tape_input(p->frame_start + (uint32_t)bus->in_cycles)) data |= 0x04;
+        if ((p->keys >> (lo & 0x3F)) & 1) data |= 0x01;                    // key
+        return data;
+    }
+    if (lo < 0x80) return 0x00; // B models: serial bus / joystick (not connected)
+    return 0xFF;
+}
+
+static void primo_out(z80_bus_t *bus, uint16_t port, uint8_t val, int cycles) {
+    primo_t *p = (primo_t *)bus;
+    if ((port & 0xFF) < 0x40) {
+        p->nmi_enabled = (val & 0x80) != 0;
+        p->vram = (val & 0x08) ? PRIMO_VRAM_PRIMARY : PRIMO_VRAM_SECONDARY;
+        beeper_set(&p->beeper, p->audio, cycles, PRIMO_CYCLES_PER_FRAME, (val >> 4) & 1);
+    }
+}
+
+// -----------------------------------------------------------------------------
+// Keyboard: Primo key index (port offset 0x00-0x3F) for TVC matrix positions
+// -----------------------------------------------------------------------------
+enum {
+    PK_Y = 0, PK_UP = 1, PK_S = 2, PK_SHIFT = 3, PK_E = 4, PK_UPPER = 5, PK_W = 6, PK_CTR = 7,
+    PK_D = 8, PK_3 = 9, PK_X = 10, PK_2 = 11, PK_Q = 12, PK_1 = 13, PK_A = 14, PK_DOWN = 15,
+    PK_C = 16, PK_F = 18, PK_R = 20, PK_T = 22, PK_7 = 23, PK_H = 24, PK_SPACE = 25,
+    PK_B = 26, PK_6 = 27, PK_G = 28, PK_5 = 29, PK_V = 30, PK_4 = 31,
+    PK_N = 32, PK_8 = 33, PK_Z = 34, PK_MINUS = 35, PK_U = 36, PK_0 = 37, PK_J = 38, PK_HOME = 39,
+    PK_L = 40, PK_II = 41, PK_K = 42, PK_STOP = 43, PK_M = 44, PK_9 = 45, PK_I = 46, PK_COMMA = 47,
+    PK_UE = 48, PK_QUOTE = 49, PK_P = 50, PK_UEE = 51, PK_O = 52, PK_CLS = 53, PK_RETURN = 55,
+    PK_LEFT = 57, PK_EE = 58, PK_OEE = 59, PK_AA = 60, PK_RIGHT = 61, PK_OE = 62, PK_BRK = 63,
+};
+
+typedef struct { uint8_t row, mask, key; } keymap_t;
+
+static const keymap_t primo_keymap[] = {
+    // digits
+    {0, 0x40, PK_1}, {0, 0x04, PK_2}, {0, 0x02, PK_3}, {0, 0x80, PK_4}, {0, 0x01, PK_5},
+    {0, 0x10, PK_6}, {1, 0x80, PK_7}, {1, 0x02, PK_8}, {1, 0x04, PK_9}, {0, 0x08, PK_0},
+    // letters (by label; QWERTZ on both machines)
+    {2, 0x40, PK_Q}, {2, 0x04, PK_W}, {2, 0x02, PK_E}, {2, 0x80, PK_R}, {2, 0x01, PK_T},
+    {2, 0x10, PK_Z}, {3, 0x80, PK_U}, {3, 0x02, PK_I}, {3, 0x04, PK_O}, {3, 0x40, PK_P},
+    {4, 0x40, PK_A}, {4, 0x04, PK_S}, {4, 0x02, PK_D}, {4, 0x80, PK_F}, {4, 0x01, PK_G},
+    {4, 0x10, PK_H}, {5, 0x80, PK_J}, {5, 0x02, PK_K}, {5, 0x04, PK_L},
+    {6, 0x40, PK_Y}, {6, 0x04, PK_X}, {6, 0x02, PK_C}, {6, 0x80, PK_V}, {6, 0x01, PK_B},
+    {6, 0x10, PK_N}, {7, 0x80, PK_M},
+    // Hungarian letters
+    {1, 0x40, PK_OE}, {1, 0x08, PK_UE}, {0, 0x20, PK_II}, {3, 0x08, PK_OEE},
+    {5, 0x08, PK_AA}, {5, 0x40, PK_EE}, {5, 0x20, PK_UEE},
+    // control keys
+    {5, 0x10, PK_RETURN}, {7, 0x20, PK_SPACE}, {5, 0x01, PK_CLS}, {6, 0x08, PK_SHIFT},
+    {7, 0x10, PK_CTR}, {7, 0x01, PK_UPPER}, {7, 0x08, PK_BRK},
+    {7, 0x02, PK_COMMA}, {7, 0x04, PK_STOP}, {7, 0x40, PK_MINUS}, {4, 0x20, PK_HOME},
+    // built-in and external joystick -> cursor keys, FIRE -> SPACE
+    {8, 0x02, PK_UP}, {8, 0x04, PK_DOWN}, {8, 0x40, PK_LEFT}, {8, 0x20, PK_RIGHT}, {8, 0x08, PK_SPACE},
+    {9, 0x02, PK_UP}, {9, 0x04, PK_DOWN}, {9, 0x40, PK_LEFT}, {9, 0x20, PK_RIGHT}, {9, 0x08, PK_SPACE},
+};
+
+static uint64_t map_keys(const uint8_t *m) {
+    uint64_t k = 0;
+    for (size_t i = 0; i < sizeof(primo_keymap) / sizeof(primo_keymap[0]); i++) {
+        if (m[primo_keymap[i].row] & primo_keymap[i].mask) k |= 1ull << primo_keymap[i].key;
+    }
+    return k;
+}
+
+// -----------------------------------------------------------------------------
+// Video: 256x192, 1 bit per pixel (MSB left) -> TVC overlay, white on black
+// -----------------------------------------------------------------------------
+static uint32_t pix_lut[256]; // one Primo byte -> 4 overlay bytes (8 pixels)
+
+static void build_lut(void) {
+    for (int b = 0; b < 256; b++) {
+        uint8_t out[4];
+        for (int j = 0; j < 4; j++) {
+            uint8_t p0 = (b & (0x80 >> (2 * j))) ? 15 : 0;
+            uint8_t p1 = (b & (0x40 >> (2 * j))) ? 15 : 0;
+            out[j] = (uint8_t)((p0 << 4) | p1);
+        }
+        memcpy(&pix_lut[b], out, 4);
+    }
+}
+
+static void render(uint8_t *fb) {
+    const uint8_t *v = pr.mem + pr.vram;
+    for (int y = 0; y < 192; y++) {
+        uint32_t *dst = (uint32_t *)(fb + (FB_TOP + y) * FB_STRIDE);
+        for (int x = 0; x < 32; x++) dst[x] = pix_lut[*v++];
+    }
+}
+
+static void draw_border(uint8_t *fb) {
+    memset(fb, 0, 240 * FB_STRIDE);
+}
+
+// -----------------------------------------------------------------------------
+static const char *const primo_rom_names[] = { "primo.rom", "primob64.rom", "primoa64.rom", NULL };
+
+const char *primo_start(uint8_t *fb0, uint8_t *fb1) {
+    ready = false;
+    memset(&pr, 0, sizeof(pr));
+    pr.mem = emu_machine_ram();
+    memset(pr.mem, 0, EMU_MACHINE_RAM_SIZE);
+
+    const char *err = sysrom_load(primo_rom_names, pr.mem, 0x4000);
+    if (err) return err;
+
+    z80bus_map(&pr.bus, 0x0000, 0x4000, pr.mem, NULL);                  // ROM
+    z80bus_map(&pr.bus, 0x4000, 0xC000, pr.mem + 0x4000, pr.mem + 0x4000); // 48 kB RAM
+    pr.bus.in = primo_in;
+    pr.bus.out = primo_out;
+    pr.vram = PRIMO_VRAM_PRIMARY;
+    Z80Reset(&pr.cpu);
+
+    build_lut();
+    if (fb0) draw_border(fb0);
+    if (fb1) draw_border(fb1);
+    if (tape.loaded) tape_rewind();
+    lock_latched = true;
+    ready = true;
+    return NULL;
+}
+
+bool primo_is_ready(void) {
+    return ready;
+}
+
+static void run_one_frame(uint32_t *audio) {
+    pr.audio = audio;
+    if (pr.nmi_enabled) Z80NonMaskableInterrupt(&pr.cpu, &pr);
+    int done = Z80Emulate(&pr.cpu, PRIMO_CYCLES_PER_FRAME, &pr);
+    beeper_end_frame(&pr.beeper, audio, PRIMO_CYCLES_PER_FRAME);
+    pr.frame_start += (uint32_t)done;
+    tape_end_frame(pr.frame_start);
+}
+
+void primo_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matrix) {
+    // LOCK (row 6, bit 5): program loader
+    if (tvc_matrix[6] & 0x20) {
+        if (!lock_latched) {
+            lock_latched = true;
+            commander_open_mode(COMMANDER_MODE_PRIMO);
+            return;
+        }
+    } else {
+        lock_latched = false;
+    }
+    if (!ready) return;
+
+    pr.keys = map_keys(tvc_matrix);
+
+    // While the tape is being read, run several Primo frames per TVC frame
+    // (silently) so that loading takes a fraction of the real tape time.
+    for (int i = 1; i < PRIMO_TURBO_FRAMES && tape_running(); i++) {
+        run_one_frame(NULL);
+    }
+    run_one_frame(audio_buf);
+    render(fb);
+}
+
+// -----------------------------------------------------------------------------
+const char *primo_insert_tape(const uint8_t *ptp, size_t size) {
+    // Validate the file chain: [type][size lo][size hi] ... (size includes header)
+    uint32_t pos = 0;
+    int files = 0;
+    while (pos + 3 <= size) {
+        uint32_t fsize = ptp[pos + 1] | (ptp[pos + 2] << 8);
+        if (fsize < 3 || pos + fsize > size) break;
+        pos += fsize;
+        files++;
+    }
+    if (files == 0) return "Hibas .PTP fajl";
+
+    memset(&tape, 0, sizeof(tape));
+    tape.data = ptp;
+    tape.size = pos;
+    tape.loaded = true;
+    tape_rewind();
+    return NULL;
+}
+
+const char *primo_quickload(const uint8_t *pp, size_t size) {
+    if (!ready) return "A Primo nem fut";
+    if (size < 5) return "Hibas .PP fajl";
+    // As MAME's setup_pp(): data goes to the start address, PC = start address
+    uint16_t start = pp[2] | (pp[3] << 8);
+    if (start < 0x4000 || start + (size - 4) > 0x10000) return "Hibas .PP cim";
+    memcpy(pr.mem + start, pp + 4, size - 4);
+    pr.cpu.pc = start;
+    return NULL;
+}

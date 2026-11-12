@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.4.1`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.5.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -25,6 +25,7 @@ A TVC számítógép ebben a felállásban egy intelligens „retro terminálké
 | **Nintendo Game Boy (Classic)** | 160 × 144 | Középre zárt ablakban kerettel | 🟠 Kísérleti (Peanut-GB, hang nélkül, hardveren még nem tesztelt) |
 | **ColecoVision / Sega SG-1000** | 256 × 192 | 100% pixel-pontos | 🟡 Tervezett |
 | **Commodore VIC-20** | 176 × 184 | Kényelmesen elfér a 256 pixelben | 🟡 Tervezett |
+| **Microkey Primo A-64** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti (ROM a pendrive-ról) |
 
 ---
 
@@ -110,6 +111,13 @@ A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölt
 | SPACE, **Ű** | SELECT |
 | LOCK | ROM választó (Commander) |
 | ALT + ESC | vissza a TVC menübe (a [3] utána ott folytatja) |
+
+### 🇭🇺 Primo A-64 (menü [5])
+
+Microkey Primo A-64/B-64 emuláció (2,5 MHz Z80, 48 kB RAM, 256×192 fekete-fehér kép, hang). A gép ROM-ját jogi okból nem tartalmazza a firmware: a pendrive `/roms/primo.rom` fájlját (16 kB; `primob64.rom` vagy `primoa64.rom` néven is jó) tölti be.
+
+- **Programok:** LOCK → USB Commander (Primo mód). `.PTP` szalagkép: kiválasztás után a Primón `LOAD` – a szalag magától indul, amikor a Primo olvasni kezdi, és gyorsítva (8×) töltődik. `.PP` fájl: azonnal betöltődik és elindul.
+- **Billentyűk:** felirat szerint (a magyar ékezetes betűk is), DEL = CLS, ESC = BRK, ALT = UPPER, CTRL = CTR; a botkormány a kurzorbillentyűket adja, a tűz a SPACE-t.
 
 ---
 

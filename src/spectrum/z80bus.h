@@ -25,6 +25,9 @@ struct z80_bus_s {
     const uint8_t *rd[Z80BUS_PAGES];
     uint8_t *wr[Z80BUS_PAGES];
     uint8_t (*in)(z80_bus_t *bus, uint16_t port);
+    // T-states elapsed in the current z80emu run at the time of an IN
+    // (set by the CPU core just before in() is called)
+    int in_cycles;
     // cycles: T-states elapsed in the current z80emu run (for audio timing)
     void (*out)(z80_bus_t *bus, uint16_t port, uint8_t val, int cycles);
 };

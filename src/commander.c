@@ -3,6 +3,8 @@
 #include "ff.h"
 #include "spectrum.h"
 #include "gameboy.h"
+#include "emu_mem.h"
+#include "primo/primo.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -32,13 +34,16 @@ static char status_msg[32] = "";
 // What the Commander loads: Spectrum snapshots or Game Boy ROMs.
 // Each mode remembers its own folder.
 static int mode = COMMANDER_MODE_SPECTRUM;
-static char saved_path[COMMANDER_MODE_COUNT][128] = { "0:/", "0:/" };
+static char saved_path[COMMANDER_MODE_COUNT][128] = { "0:/", "0:/", "0:/" };
 
 static bool has_extension(const char *name, const char *ext);
 
 static bool is_listed_file(const char *name) {
     if (mode == COMMANDER_MODE_GAMEBOY) {
         return has_extension(name, ".gb") || has_extension(name, ".gbc");
+    }
+    if (mode == COMMANDER_MODE_PRIMO) {
+        return has_extension(name, ".ptp") || has_extension(name, ".pp");
     }
     return has_extension(name, ".sna") || has_extension(name, ".z80");
 }
@@ -177,26 +182,28 @@ void commander_toggle(void) {
     else commander_open_mode(COMMANDER_MODE_SPECTRUM);
 }
 
-// Copy a Game Boy ROM from the pendrive into PSRAM and start it.
-static void load_gameboy_rom(const char *path) {
-    size_t max_size = 0;
-    uint8_t *dst = gameboy_rom_buffer(&max_size);
+void commander_set_status(const char *msg) {
+    set_status("%s", msg ? msg : "");
+}
+
+// Copy a whole file into PSRAM (dst). Returns false (status set) on error.
+static bool load_file_to_psram(const char *path, uint8_t *dst, size_t max_size, size_t *out_size) {
     if (!dst) {
         set_status("Nincs PSRAM a kartyan");
-        return;
+        return false;
     }
 
     FIL fil;
     FRESULT res = f_open(&fil, path, FA_READ);
     if (res != FR_OK) {
         set_status("Nem nyithato meg (%d)", (int)res);
-        return;
+        return false;
     }
     FSIZE_t fsize = f_size(&fil);
     if (fsize > max_size) {
         f_close(&fil);
-        set_status("Tul nagy GB ROM");
-        return;
+        set_status("Tul nagy fajl");
+        return false;
     }
 
     // Through a RAM bounce buffer: USB/FatFS should not DMA into PSRAM
@@ -208,14 +215,54 @@ static void load_gameboy_rom(const char *path) {
         if (res != FR_OK || bytes_read != chunk) {
             f_close(&fil);
             set_status("Olvasasi hiba (%d)", (int)res);
-            return;
+            return false;
         }
         memcpy(dst + done, sna_buffer, bytes_read);
         done += bytes_read;
     }
     f_close(&fil);
+    *out_size = (size_t)fsize;
+    return true;
+}
 
-    const char *err = gameboy_start((size_t)fsize);
+// Copy a Game Boy ROM from the pendrive into PSRAM and start it.
+static void load_gameboy_rom(const char *path) {
+    size_t max_size = 0, size = 0;
+    uint8_t *dst = gameboy_rom_buffer(&max_size);
+    if (!load_file_to_psram(path, dst, max_size, &size)) return;
+
+    const char *err = gameboy_start(size);
+    if (err) {
+        set_status("%s", err);
+        return;
+    }
+    status_msg[0] = '\0';
+    commander_close();
+}
+
+// Primo: .PTP tape image (into PSRAM, played by LOAD) or .PP quickload
+static void load_primo_file(const char *path, const char *name) {
+    size_t size = 0;
+    const char *err;
+    if (has_extension(name, ".ptp")) {
+        if (!load_file_to_psram(path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+        err = primo_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
+    } else {
+        FIL fil;
+        UINT got = 0;
+        if (f_open(&fil, path, FA_READ) != FR_OK) {
+            set_status("Nem nyithato meg");
+            return;
+        }
+        FRESULT res = f_read(&fil, sna_buffer, sizeof(sna_buffer), &got);
+        bool too_big = f_size(&fil) > sizeof(sna_buffer);
+        f_close(&fil);
+        if (res != FR_OK || too_big) {
+            set_status(too_big ? "Tul nagy .PP fajl" : "Olvasasi hiba");
+            return;
+        }
+        err = primo_quickload(sna_buffer, got);
+    }
     if (err) {
         set_status("%s", err);
         return;
@@ -264,6 +311,10 @@ static void load_selected_file(spectrum_t *spec) {
 
     if (mode == COMMANDER_MODE_GAMEBOY) {
         load_gameboy_rom(full_path);
+        return;
+    }
+    if (mode == COMMANDER_MODE_PRIMO) {
+        load_primo_file(full_path, file_names[selected_idx]);
         return;
     }
 
@@ -426,9 +477,17 @@ void commander_render(uint8_t *fb) {
     const uint8_t c_text = 15;  // White
 
     // Top border line (row 1)
-    draw_string(fb, 1, 1, (mode == COMMANDER_MODE_GAMEBOY) ? "+--- USB COMMANDER (GAME BOY) ---+"
-                                                           : "+--- USB COMMANDER (PENDRIVE) ---+",
-                c_title, c_bg, 30);
+    static const char *const titles[COMMANDER_MODE_COUNT] = {
+        "+--- USB COMMANDER (PENDRIVE) ---+",
+        "+--- USB COMMANDER (GAME BOY) ---+",
+        "+--- USB COMMANDER (PRIMO) ------+",
+    };
+    static const char *const empty_msgs[COMMANDER_MODE_COUNT] = {
+        "  A mappa ures (.SNA/.Z80)       ",
+        "  A mappa ures (.GB/.GBC)        ",
+        "  A mappa ures (.PTP/.PP)        ",
+    };
+    draw_string(fb, 1, 1, titles[mode], c_title, c_bg, 30);
 
     // Path row (row 2)
     char path_buf[32];
@@ -445,9 +504,7 @@ void commander_render(uint8_t *fb) {
             draw_string(fb, 1, r, "", c_text, c_bg, 30);
         }
     } else if (file_count == 0) {
-        draw_string(fb, 1, 4, (mode == COMMANDER_MODE_GAMEBOY) ? "  A mappa ures (.GB/.GBC)        "
-                                                               : "  A mappa ures (.SNA/.Z80)       ",
-                    c_text, c_bg, 30);
+        draw_string(fb, 1, 4, empty_msgs[mode], c_text, c_bg, 30);
         for (int r = 5; r <= 17; r++) {
             draw_string(fb, 1, r, "", c_text, c_bg, 30);
         }

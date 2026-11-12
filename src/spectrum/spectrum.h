@@ -19,8 +19,9 @@ typedef struct spectrum_s {
     // the spectrum_t pointer is the z80emu context (see z80bus.h)
     z80_bus_t bus;
 
-    // 64 KB memory (0x0000-0x3FFF: ROM, 0x4000-0xFFFF: RAM)
-    uint8_t memory[65536];
+    // 64 KB memory (0x0000-0x3FFF: ROM, 0x4000-0xFFFF: RAM), points into the
+    // machine RAM shared by all emulators (emu_mem.h): only one runs at a time
+    uint8_t *memory;
 
     // Z80 CPU state
     Z80_STATE state;
