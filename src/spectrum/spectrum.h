@@ -2,6 +2,7 @@
 #define SPECTRUM_H
 
 #include "z80.h"
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
