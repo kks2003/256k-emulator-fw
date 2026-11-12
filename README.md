@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.4.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.4.1`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -89,7 +89,6 @@ A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a b
 | **É / Á / Ű** | **Virtuális tűzgomb** (mint a botkormány tűz gombja) | Tűzgomb |
 | **LOCK** | **USB Commander** be/ki (snapshot betöltés pendrive-ról) | - |
 | **ALT + ESC** | Kilépés a TVC menübe | - |
-| **INS** | Beépített *Dizzy* betöltése (`SHIFT/CTRL + INS`: A/V teszt) | - |
 | **Beépített TVC Botkormány: Fel** | `7` | Irány: Fel |
 | **Beépített TVC Botkormány: Le** | `6` | Irány: Le |
 | **Beépített TVC Botkormány: Balra** | `5` | Irány: Balra |
@@ -98,7 +97,7 @@ A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a b
 
 A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×8 mátrix) és a MAME `tvc.cpp` alapján van beállítva.
 
-### 🎮 Game Boy (menü [6], kísérleti)
+### 🎮 Game Boy (menü [3], kísérleti)
 
 A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. Hang és mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
 
@@ -110,7 +109,7 @@ A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölt
 | RETURN | START |
 | SPACE, **Ű** | SELECT |
 | LOCK | ROM választó (Commander) |
-| ALT + ESC | vissza a TVC menübe (a [6] utána ott folytatja) |
+| ALT + ESC | vissza a TVC menübe (a [3] utána ott folytatja) |
 
 ---
 
@@ -154,7 +153,7 @@ A `256k-multi-fw.uf2` a flash első 1 MB-jába két firmware-t ír; a meglévő 
 | 0 | `0x10000000` | multi-emulátor (bekapcsoláskor ez indul) |
 | 1 | `0x10080000` | eredeti TVC256k++ firmware v0.25 ([dikdom/tvc256kplusplus](https://github.com/dikdom/tvc256kplusplus)) |
 
-A menü **[5] Eredeti 256k++ FW** pontja (megerősítés: `I`) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: **a TVC ki- és bekapcsolásával**. Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
+A menü **[4] Eredeti 256k++ FW** pontja (megerősítés: `I`) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: **a TVC ki- és bekapcsolásával**. Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
 
 ---
 

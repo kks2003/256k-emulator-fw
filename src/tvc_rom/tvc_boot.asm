@@ -46,7 +46,7 @@ ext_vector_addr             equ CARD_RAM_BASE + 4   ; 2 byte: TVC OS EXT vektor 
 jump_code_addr              equ CARD_RAM_BASE + 6   ; 2 byte: IX+$10 cime
 orig_isr                    equ CARD_RAM_BASE + 8   ; 3 byte: eredeti $0038 ISR
 filehandle_save             equ CARD_RAM_BASE + 12  ; 6 byte: atmeneti tarolo ISR-hez
-launch_cmd                  equ CARD_RAM_BASE + 18  ; 1 byte: 1=BASIC, 2=Dizzy, 3=Diag
+launch_cmd                  equ CARD_RAM_BASE + 18  ; 1 byte: REG_EMU_COMMAND (1=Spectrum, 4=Commander, 5=Game Boy)
 
 ; ------------------------------------------------------------------------------
 ; TVC KARTYA INICIALIZALAS (COLD BOOT KOR FUT LE)
@@ -264,19 +264,13 @@ show_menu:
 	jp z, start_spectrum_basic
 
 	cp '2'
-	jp z, start_spectrum_dizzy
-
-	cp '3'
-	jp z, start_spectrum_diag
-
-	cp '4'
 	jp z, start_spectrum_commander
 
-	cp '5'
-	jp z, boot_original_fw
-
-	cp '6'
+	cp '3'
 	jp z, start_gameboy
+
+	cp '4'
+	jp z, boot_original_fw
 
 	cp $1B                     ; ESC
 	jr z, .exit_menu
@@ -364,14 +358,6 @@ fw_switch_code_end:
 ; ------------------------------------------------------------------------------
 start_spectrum_basic:
 	ld a, 1
-	jr launch_emu
-
-start_spectrum_dizzy:
-	ld a, 2
-	jr launch_emu
-
-start_spectrum_diag:
-	ld a, 3
 	jr launch_emu
 
 start_spectrum_commander:
@@ -520,16 +506,14 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.4.0\r\n"
+	db " TVC256k MULTI-EMU v0.4.1\r\n"
 	db " ========================\r\n\r\n"
 	db " [1] ZX Spectrum 48K\r\n"
-	db " [2] Dizzy (Yolkfolk)\r\n"
-	db " [3] Audio/Video Teszt\r\n"
-	db " [4] USB Commander\r\n"
-	db " [5] Eredeti 256k++ FW\r\n"
-	db " [6] Game Boy (pendrive)\r\n"
+	db " [2] Spectrum USB Commander\r\n"
+	db " [3] Game Boy (pendrive)\r\n"
+	db " [4] Eredeti 256k++ FW\r\n"
 	db " [ESC] Vissza a BASIC-be\r\n\r\n"
-	db " Valassz (1-6): ", 0
+	db " Valassz (1-4): ", 0
 
 msg_confirm_orig:
 	db "\r\n\r\n Eredeti TVC256k++ firmware\r\n"

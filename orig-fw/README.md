@@ -33,7 +33,7 @@ menüjéből lehet köztük váltani (lásd `src/fw_select.h`):
 
 ## Váltás és visszatérés
 
-- TVC menü **[5] Eredeti 256k++ FW**, majd `I`: a kártya újraindul az eredeti
+- TVC menü **[4] Eredeti 256k++ FW**, majd `I`: a kártya újraindul az eredeti
   firmware-rel, a TVC kb. 3 másodperc múlva hidegindítást csinál, és onnan az
   eredeti kártya működik (`EXT n` CLI, 256k RAM, flash drive, stb.).
 - Az eredeti firmware a TVC dupla RESET-jére újraindítja a kártyát – ilyenkor is

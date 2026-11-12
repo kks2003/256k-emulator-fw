@@ -1,8 +1,6 @@
 #include "spectrum.h"
 #include "spectrum_ula.h"
 #include "spectrum_rom.h"
-#include "dizzy_sna.h"
-#include "diag_sna.h"
 #include "commander.h"
 #include <string.h>
 
@@ -72,7 +70,6 @@ void spectrum_reset(spectrum_t *spec) {
     spec->frame_count = 0;
     spec->flash_state = false;
     spec->kempston_joy = 0;
-    spec->ins_key_latched = false;
     spec->lock_key_latched = false;
 
     memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
@@ -127,23 +124,6 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
     uint8_t r6 = spec->tvc_rows[6];
     uint8_t r7 = spec->tvc_rows[7];
     uint8_t r8 = spec->tvc_rows[8];
-
-    // INS (Row 8, Bit 0): Quick load snapshot (edge triggered)
-    // INS alone -> Dizzy: Prince of the Yolkfolk
-    // SHIFT + INS or CTRL + INS -> Audio & Video Test Program
-    if (r8 & 0x01) {
-        if (!spec->ins_key_latched) {
-            spec->ins_key_latched = true;
-            if ((r6 & 0x08) || (r7 & 0x10)) {
-                spectrum_load_diag(spec);
-            } else {
-                spectrum_load_dizzy(spec);
-            }
-            return;
-        }
-    } else {
-        spec->ins_key_latched = false;
-    }
 
     // LOCK (Row 6, Bit 5): Open / Close USB Commander (edge triggered)
     if (r6 & 0x20) {
@@ -380,16 +360,4 @@ const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *d, size_t size) {
 
     memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
     return NULL;
-}
-
-void spectrum_load_dizzy(spectrum_t *spec) {
-    spectrum_load_sna(spec, dizzy_sna, sizeof(dizzy_sna));
-    memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
-    memset(spec->tvc_rows, 0, sizeof(spec->tvc_rows));
-}
-
-void spectrum_load_diag(spectrum_t *spec) {
-    spectrum_load_sna(spec, diag_sna, sizeof(diag_sna));
-    memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
-    memset(spec->tvc_rows, 0, sizeof(spec->tvc_rows));
 }

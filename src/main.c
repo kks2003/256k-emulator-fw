@@ -385,20 +385,6 @@ static void process_emu_command(void) {
             commander_close();
             emu_running = true;
             break;
-        case 2: // Dizzy
-            emu_kind = EMU_KIND_SPECTRUM;
-            spectrum_reset(&spectrum);
-            spectrum_load_dizzy(&spectrum);
-            commander_close();
-            emu_running = true;
-            break;
-        case 3: // A/V diagnostic
-            emu_kind = EMU_KIND_SPECTRUM;
-            spectrum_reset(&spectrum);
-            spectrum_load_diag(&spectrum);
-            commander_close();
-            emu_running = true;
-            break;
         case 4: // USB Commander
             emu_kind = EMU_KIND_SPECTRUM;
             spectrum_reset(&spectrum);
