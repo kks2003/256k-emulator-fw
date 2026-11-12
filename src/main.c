@@ -153,7 +153,7 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 }
             }
             gpio_acknowledge_irq(PIN_SLOTn, GPIO_IRQ_EDGE_FALL);
-            sio_hw->gpio_out_xor = (1u << PIN_LED); // Activity blink
+            gpio_xor_mask(1u << PIN_LED); // Activity blink
         }
     }
 }
