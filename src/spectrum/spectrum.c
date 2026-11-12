@@ -114,7 +114,7 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
 
     // INS: Quick load embedded Pooyan snapshot
     if (r0 & 0x02) {
-        spectrum_load_sna(spec, pooyan_sna, sizeof(pooyan_sna));
+        spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
         return;
     }
 
