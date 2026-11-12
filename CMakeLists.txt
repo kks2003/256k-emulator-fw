@@ -35,6 +35,10 @@ pico_set_program_version(256k-emulator-fw "0.1")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
+target_compile_definitions(256k-emulator-fw PRIVATE
+    PICO_FLASH_SAFE_EXECUTE_PICO_SUPPORT_MULTICORE_LOCKOUT=0
+)
+
 # Generate PIO headers
 pico_generate_pio_header(256k-emulator-fw ${CMAKE_CURRENT_LIST_DIR}/src/tvc-system.pio)
 pico_generate_pio_header(256k-emulator-fw ${CMAKE_CURRENT_LIST_DIR}/src/tvc-overlay.pio)

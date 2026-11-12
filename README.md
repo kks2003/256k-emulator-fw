@@ -72,8 +72,34 @@ A mikrokontroller két magja szigorúan elválasztott feladatokat végez:
 
 ---
 
+## ⌨️ TVC Billentyűzet- és Botkormány-kiosztás
+
+A TVC billentyűzetmátrix és botkormányok automatikusan le vannak képezve a Spectrum és a Kempston interfészre:
+
+| TVC Gomb / Irány | ZX Spectrum 48K Funkció | Kempston Joystick (Port $1F) |
+| :--- | :--- | :---: |
+| **A..Z, 0..9** | Normál alfanumerikus karakterek | - |
+| **SPACE / ENTER** | Space / Enter | - |
+| **SHIFT** | `CAPS SHIFT` | - |
+| **ALT / CTRL** | `SYMBOL SHIFT` | - |
+| **ESC / STOP** | `BREAK` (`Caps Shift + Space`) | - |
+| **DELETE / ERASE** | `DELETE` (`Caps Shift + 0`) | - |
+| **Kurzor Fel** | Cursor UP (`Caps Shift + 7`) | Irány: Fel |
+| **Kurzor Le** | Cursor DOWN (`Caps Shift + 6`) | Irány: Le |
+| **Kurzor Balra** | Cursor LEFT (`Caps Shift + 5`) | Irány: Balra |
+| **Kurzor Jobbra** | Cursor RIGHT (`Caps Shift + 8`) | Irány: Jobbra |
+| **TVC Botkormány 1 / 2** | Cursor / Sinclair vezérlés | Teljes 4-irányú botkormány + Tűz |
+| **F1 Gomb** | **Spectrum Reset** (48K BASIC indítás) | - |
+| **F6 Gomb** | **Gyors játékbetöltés** (beépített *Pooyan* azonnali indítása) | - |
+
+---
+
 ## ⚙️ Fordítás (Build)
 
+### 1. Automatikus felhőbeli fordítás (GitHub Actions)
+A tároló tartalmaz egy dedikált `.github/workflows/build.yml` munkafolyamatot. Minden `push` eseménykor a GitHub Actions szerver automatikusan előállítja a legfrissebb `256k-emulator-fw.uf2` fájlt, amely a **GitHub Actions -> Artifacts** menüpontból egyetlen kattintással letölthető!
+
+### 2. Helyi fordítás (Local Build)
 A projekt a hivatalos **Raspberry Pi Pico SDK 2.x**-et használja (`RP2350` célprocesszorral).
 
 ```bash
@@ -83,7 +109,7 @@ cmake -DPICO_BOARD=weact_studio_rp2350b_core ..
 cmake --build .
 ```
 
-A fordítás kimenete egy `256k-emulator-fw.uf2` fájl.
+A fordítás kimenete a `256k-emulator-fw.uf2` fájl.
 
 ---
 

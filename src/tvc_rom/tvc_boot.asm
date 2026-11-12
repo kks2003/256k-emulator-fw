@@ -93,8 +93,14 @@ bridge_loop:
 	inc e
 	djnz .scan_row
 
-	; Rovid kesleltetes vagy megszakitas-szinkronizacio
-	halt
+	; Rovid kesleltetes (~15-20 ms) a kovetkezo billentyuzet lekerdezesig
+	ld h, 15
+.delay_outer:
+	ld b, 0
+.delay_inner:
+	djnz .delay_inner
+	dec h
+	jr nz, .delay_outer
 
 	jp bridge_loop
 

@@ -21,6 +21,12 @@ typedef struct spectrum_s {
     // Spectrum keyboard half-row states (bits 0..4: 0 = pressed, 1 = released)
     uint8_t kbd_rows[8];
 
+    // TVC raw keyboard matrix state (10 rows, active high)
+    uint8_t tvc_rows[10];
+
+    // Kempston Joystick state (Port 0x1F: D0=R, D1=L, D2=D, D3=U, D4=Fire)
+    uint8_t kempston_joy;
+
     // Video timing and flash state
     uint32_t frame_count;
     bool flash_state;

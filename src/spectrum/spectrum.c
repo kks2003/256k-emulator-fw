@@ -1,6 +1,7 @@
 #include "spectrum.h"
 #include "spectrum_ula.h"
 #include "spectrum_rom.h"
+#include "test_game.h"
 #include <string.h>
 
 #define CYCLES_PER_FRAME 69888 // 3.5 MHz / 50 Hz
@@ -35,6 +36,11 @@ static uint8_t spec_io_read(z80_t *cpu, uint16_t port) {
         // Bit 6: EAR in (tape)
         res = (res & 0xBF) | (spec->ear_in ? 0x40 : 0x00);
         return res;
+    }
+
+    // Kempston Joystick: Port 0x1F (A5 low or exact 0x1F)
+    if ((port & 0x20) == 0 || (port & 0xFF) == 0x1F) {
+        return spec->kempston_joy;
     }
 
     // Default floating bus value
@@ -75,8 +81,11 @@ void spectrum_reset(spectrum_t *spec) {
     spec->frame_count = 0;
     spec->flash_state = false;
 
+    spec->kempston_joy = 0;
+
     // All keyboard rows released (1 = open, 0 = closed)
     memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
+    memset(spec->tvc_rows, 0, sizeof(spec->tvc_rows));
 }
 
 void spectrum_step_frame(spectrum_t *spec) {
@@ -105,12 +114,124 @@ void spectrum_step_frame(spectrum_t *spec) {
     }
 }
 
+static inline void spec_press_key(spectrum_t *spec, int row, int bit) {
+    spec->kbd_rows[row] &= ~(1 << bit);
+}
+
 void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row_data) {
-    // Basic mapping: translates TVC matrix rows directly into Spectrum matrix
-    // Row 0..7 map directly to Spectrum half-rows
-    if (row_idx < 8) {
-        spec->kbd_rows[row_idx] = ~row_data; // Spectrum: 0 = pressed, 1 = released
+    if (row_idx >= 10) return;
+    spec->tvc_rows[row_idx] = row_data;
+
+    // Reset Spectrum keyboard matrix to all released (0xFF)
+    memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
+    spec->kempston_joy = 0;
+
+    // Row 0
+    uint8_t r0 = spec->tvc_rows[0];
+    if (r0 & (1 << 0)) spec_press_key(spec, 3, 4); // 5
+    if (r0 & (1 << 1)) spec_press_key(spec, 3, 2); // 3
+    if (r0 & (1 << 2)) spec_press_key(spec, 3, 1); // 2
+    if (r0 & (1 << 4)) spec_press_key(spec, 4, 4); // 6
+    if (r0 & (1 << 5)) { spec_press_key(spec, 0, 0); spec_press_key(spec, 7, 0); } // ESC -> BREAK (Caps+Space)
+    if (r0 & (1 << 6)) spec_press_key(spec, 3, 0); // 1
+    if (r0 & (1 << 7)) spec_press_key(spec, 3, 3); // 4
+
+    // Row 1
+    uint8_t r1 = spec->tvc_rows[1];
+    if (r1 & (1 << 0)) { // F6: Quick-load embedded test game
+        spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
     }
+    if (r1 & (1 << 1)) spec_press_key(spec, 4, 2); // 8
+    if (r1 & (1 << 2)) spec_press_key(spec, 4, 1); // 9
+    if (r1 & (1 << 3)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 6, 3); } // - -> Sym+J
+    if (r1 & (1 << 6)) spec_press_key(spec, 4, 0); // 0
+    if (r1 & (1 << 7)) spec_press_key(spec, 4, 3); // 7
+
+    // Row 2
+    uint8_t r2 = spec->tvc_rows[2];
+    if (r2 & (1 << 0)) spec_press_key(spec, 2, 4); // T
+    if (r2 & (1 << 1)) spec_press_key(spec, 2, 2); // E
+    if (r2 & (1 << 2)) spec_press_key(spec, 2, 1); // W
+    if (r2 & (1 << 4)) spec_press_key(spec, 5, 4); // Y
+    if (r2 & (1 << 5)) spectrum_reset(spec); // F1: Reset Spectrum
+    if (r2 & (1 << 6)) spec_press_key(spec, 2, 0); // Q
+    if (r2 & (1 << 7)) spec_press_key(spec, 2, 3); // R
+
+    // Row 3
+    uint8_t r3 = spec->tvc_rows[3];
+    if (r3 & (1 << 1)) spec_press_key(spec, 5, 2); // I
+    if (r3 & (1 << 2)) spec_press_key(spec, 5, 1); // O
+    if (r3 & (1 << 6)) spec_press_key(spec, 5, 0); // P
+    if (r3 & (1 << 7)) spec_press_key(spec, 5, 3); // U
+
+    // Row 4
+    uint8_t r4 = spec->tvc_rows[4];
+    if (r4 & (1 << 0)) spec_press_key(spec, 1, 4); // G
+    if (r4 & (1 << 1)) spec_press_key(spec, 1, 2); // D
+    if (r4 & (1 << 2)) spec_press_key(spec, 1, 1); // S
+    if (r4 & (1 << 4)) spec_press_key(spec, 6, 4); // H
+    if (r4 & (1 << 6)) spec_press_key(spec, 1, 0); // A
+    if (r4 & (1 << 7)) spec_press_key(spec, 1, 3); // F
+
+    // Row 5
+    uint8_t r5 = spec->tvc_rows[5];
+    if (r5 & (1 << 0)) { spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 0); } // DEL -> Caps+0
+    if (r5 & (1 << 1)) spec_press_key(spec, 6, 2); // K
+    if (r5 & (1 << 2)) spec_press_key(spec, 6, 1); // L
+    if (r5 & (1 << 3)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 5, 1); } // : -> Sym+O
+    if (r5 & (1 << 4)) spec_press_key(spec, 6, 0); // ENTER
+    if (r5 & (1 << 6)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 5, 2); } // ; -> Sym+I
+    if (r5 & (1 << 7)) spec_press_key(spec, 6, 3); // J
+
+    // Row 6
+    uint8_t r6 = spec->tvc_rows[6];
+    if (r6 & (1 << 0)) spec_press_key(spec, 7, 4); // B
+    if (r6 & (1 << 1)) spec_press_key(spec, 0, 3); // C
+    if (r6 & (1 << 2)) spec_press_key(spec, 0, 2); // X
+    if (r6 & (1 << 3)) spec_press_key(spec, 0, 0); // SHIFT -> CAPS SHIFT
+    if (r6 & (1 << 4)) spec_press_key(spec, 7, 3); // N
+    if (r6 & (1 << 6)) spec_press_key(spec, 0, 1); // Z
+    if (r6 & (1 << 7)) spec_press_key(spec, 0, 4); // V
+
+    // Row 7
+    uint8_t r7 = spec->tvc_rows[7];
+    if (r7 & (1 << 0)) spec_press_key(spec, 7, 1); // ALT -> SYMBOL SHIFT
+    if (r7 & (1 << 1)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 7, 3); } // , -> Sym+N
+    if (r7 & (1 << 2)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 7, 2); } // . -> Sym+M
+    if (r7 & (1 << 3)) { spec_press_key(spec, 0, 0); spec_press_key(spec, 7, 0); } // STOP -> BREAK
+    if (r7 & (1 << 4)) spec_press_key(spec, 7, 1); // CTRL -> SYMBOL SHIFT
+    if (r7 & (1 << 5)) spec_press_key(spec, 7, 0); // SPACE
+    if (r7 & (1 << 6)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 0, 4); } // / -> Sym+V
+    if (r7 & (1 << 7)) spec_press_key(spec, 7, 2); // M
+
+    // Row 8: Cursor keys & JOY1
+    uint8_t r8 = spec->tvc_rows[8];
+    if (r8 & (1 << 1)) { // UP
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 3); // Caps+7
+        spec->kempston_joy |= 0x08; // UP
+    }
+    if (r8 & (1 << 2)) { // DOWN
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 4); // Caps+6
+        spec->kempston_joy |= 0x04; // DOWN
+    }
+    if (r8 & (1 << 3)) spec->kempston_joy |= 0x10; // JOY1 FIRE
+    if (r8 & (1 << 4)) spec->kempston_joy |= 0x10; // JOY1 FIRE2
+    if (r8 & (1 << 5)) { // RIGHT
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 2); // Caps+8
+        spec->kempston_joy |= 0x01; // RIGHT
+    }
+    if (r8 & (1 << 6)) { // LEFT
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 3, 4); // Caps+5
+        spec->kempston_joy |= 0x02; // LEFT
+    }
+
+    // Row 9: JOY2
+    uint8_t r9 = spec->tvc_rows[9];
+    if (r9 & (1 << 1)) spec->kempston_joy |= 0x08; // UP
+    if (r9 & (1 << 2)) spec->kempston_joy |= 0x04; // DOWN
+    if (r9 & (1 << 3)) spec->kempston_joy |= 0x10; // FIRE
+    if (r9 & (1 << 5)) spec->kempston_joy |= 0x01; // RIGHT
+    if (r9 & (1 << 6)) spec->kempston_joy |= 0x02; // LEFT
 }
 
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna, size_t size) {
