@@ -176,20 +176,24 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                     video_mode = data;
                 } else if (register_select == REG_EMU_COMMAND) {
                     if (data == 1) {
+                        init_usb_host();
                         spectrum_reset(&spectrum);
                         commander_close();
                         emu_running = true;
                     } else if (data == 2) {
+                        init_usb_host();
                         spectrum_reset(&spectrum);
                         spectrum_load_dizzy(&spectrum);
                         commander_close();
                         emu_running = true;
                     } else if (data == 3) {
+                        init_usb_host();
                         spectrum_reset(&spectrum);
                         spectrum_load_diag(&spectrum);
                         commander_close();
                         emu_running = true;
                     } else if (data == 4) {
+                        init_usb_host();
                         spectrum_reset(&spectrum);
                         commander_open();
                         emu_running = true;
@@ -282,10 +286,6 @@ void core1_video_entry(void) {
     bool overlay_active = false;
 
     while (1) {
-        if (gpio_get(PIN_RESET) == 0) {
-            watchdog_reboot(0, 0, 0);
-        }
-
         if (video_mode == 0) {
             // Mode 0: TVC native display active, overlay disabled
             if (overlay_active) {
@@ -358,6 +358,43 @@ static void init_tables(void) {
         uint8_t p0 = (uint8_t)((i >> 4) & 0x0F);
         uint8_t p1 = (uint8_t)(i & 0x0F);
         nibble_table[i] = (uint16_t)(p0 | (p1 << 8));
+    }
+}
+
+static uint32_t last_reset_time_ms = 0;
+static bool reset_pressed_latched = false;
+
+static void check_tvc_reset(void) {
+    if (gpio_get(PIN_RESET) == 0) {
+        if (!reset_pressed_latched) {
+            reset_pressed_latched = true;
+            uint32_t now = to_ms_since_boot(get_absolute_time());
+            uint32_t diff = now - last_reset_time_ms;
+            last_reset_time_ms = now;
+
+            if (diff < 1200 && diff > 80) {
+                // Pressed TWICE quickly (within 1.2s) -> Double Reset -> Reboot RP2350
+                watchdog_reboot(0, 0, 0);
+            } else {
+                // SINGLE RESET (or first press):
+                // Stop emulation, turn off overlay, return cleanly to TVC BASIC!
+                video_mode = 0;
+                emu_running = false;
+                commander_close();
+                if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
+                    dma_channel_abort(AUDIO_DMA_CHAN);
+                }
+                pwm_set_gpio_level(PIN_SOUND_LO, 128);
+                pwm_set_gpio_level(PIN_SOUND_HI, 128);
+                pio_sm_set_enabled(pio0, 0, false);
+                pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
+                gpio_put(PIN_EXTC, 1);
+                spectrum_reset(&spectrum);
+                memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
+            }
+        }
+    } else {
+        reset_pressed_latched = false;
     }
 }
 
@@ -439,8 +476,7 @@ int main(void) {
     // Initialize Audio Subsystem (GPIO 46/47, PWM, DMA Channel 2)
     init_sound_hardware();
 
-    // Initialize USB Host & Commander
-    init_usb_host();
+    // Initialize Commander data structures
     commander_init();
 
     // 8. Initialize Spectrum Emulator with back-buffer
@@ -451,28 +487,26 @@ int main(void) {
     // 9. Launch Video Engine on Core 1
     multicore_launch_core1(core1_video_entry);
 
-    // Allow TVC lines to settle on boot
-    for (int i = 0; i < 50; i++) {
-        if (gpio_get(PIN_RESET) != 0) break;
-        sleep_ms(1);
+    // Wait for TVC power-on reset line to be released (HIGH) and settle
+    while (gpio_get(PIN_RESET) == 0) {
+        tight_loop_contents();
     }
+    sleep_ms(20);
 
     // 10. Core 0 Main Loop: Spectrum Emulation Engine
     while (1) {
-        if (gpio_get(PIN_RESET) == 0) {
-            watchdog_reboot(0, 0, 0);
-        }
+        check_tvc_reset();
 
         if (emu_running) {
             // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host
             while (!core0_vsync_trigger && emu_running) {
                 usb_host_poll();
-                if (gpio_get(PIN_RESET) == 0) {
-                    watchdog_reboot(0, 0, 0);
-                }
+                check_tvc_reset();
                 tight_loop_contents();
             }
             core0_vsync_trigger = false;
+
+            if (!emu_running) continue;
 
             // Start playing audio buffer prepared during previous frame via DMA
             if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
@@ -507,12 +541,10 @@ int main(void) {
             fb_display_idx = cur_render;
             spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
         } else {
-            if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
-                dma_channel_abort(AUDIO_DMA_CHAN);
-            }
-            // Keep USB Host active even when not in game (e.g. while in TVC boot menu)
-            usb_host_poll();
-            sleep_ms(1);
+            // Idle loop while TVC is in native mode / boot menu.
+            // NO USB polling, NO sleep_ms, NO blocking, NO interrupt delays!
+            // Core 0 is immediately available to service IO_IRQ_BANK0 for TVC bus!
+            tight_loop_contents();
         }
     }
 

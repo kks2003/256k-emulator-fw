@@ -38,7 +38,12 @@ int usb_printf(const char *fmt, ...) {
     return 0;
 }
 
+static bool usb_host_initialized = false;
+
 void init_usb_host(void) {
+    if (usb_host_initialized) return;
+    usb_host_initialized = true;
+
     msc_fat_init();
 
     pio_usb_configuration_t pio_cfg = {
@@ -66,6 +71,7 @@ void init_usb_host(void) {
 }
 
 void usb_host_poll(void) {
+    if (!usb_host_initialized) return;
     tuh_task();
 }
 

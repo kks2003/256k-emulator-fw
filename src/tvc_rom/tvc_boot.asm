@@ -431,15 +431,15 @@ print_cstring:
 ; ------------------------------------------------------------------------------
 msg_menu:
 	db 12                       ; CLS kód TVC-n
-	db "\r\n  ------------------------------\r\n"
-	db "   TVC256k++ MULTI-EMU v0.2.2\r\n"
-	db "  ------------------------------\r\n\r\n"
-	db "   [1] Sinclair ZX Spectrum 48K\r\n"
-	db "   [2] Dizzy - Prince of Yolkfolk\r\n"
-	db "   [3] Audio & Video Teszt\r\n"
-	db "   [4] USB Commander (Pendrive)\r\n"
-	db "   [5] Visszateres TVC BASIC-be\r\n\r\n"
-	db "   Valassz (1-5): ", 0
+	db "\r\n ========================\r\n"
+	db " TVC256k MULTI-EMU v0.2.3\r\n"
+	db " ========================\r\n\r\n"
+	db " [1] ZX Spectrum 48K\r\n"
+	db " [2] Dizzy (Yolkfolk)\r\n"
+	db " [3] Audio/Video Teszt\r\n"
+	db " [4] USB Commander\r\n"
+	db " [5] Vissza a BASIC-be\r\n\r\n"
+	db " Valassz (1-5): ", 0
 
 msg_exit:
 	db "\r\n\r\n  Visszateres a BASIC-be...\r\n\r\n", 0
