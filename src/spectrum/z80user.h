@@ -12,7 +12,7 @@ struct spectrum_s;
 typedef struct spectrum_s spectrum_t;
 
 uint8_t spec_in_byte(spectrum_t *spec, uint16_t port);
-void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val);
+void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val, int cycles);
 
 // Memory: 64KB RAM/ROM
 #define Z80_READ_BYTE(address, x) \
