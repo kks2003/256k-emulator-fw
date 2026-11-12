@@ -1,6 +1,7 @@
 #ifndef SPECTRUM_H
 #define SPECTRUM_H
 
+#include "z80bus.h"
 #include "z80emu.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -14,7 +15,11 @@ extern "C" {
 #define AUDIO_SAMPLES_PER_FRAME 882   // 44.1 kHz / 50 Hz
 
 typedef struct spectrum_s {
-    // 64 KB memory at offset 0 (0x0000-0x3FFF: ROM, 0x4000-0xFFFF: RAM)
+    // Z80 bus (memory page tables + I/O callbacks): must be the first member,
+    // the spectrum_t pointer is the z80emu context (see z80bus.h)
+    z80_bus_t bus;
+
+    // 64 KB memory (0x0000-0x3FFF: ROM, 0x4000-0xFFFF: RAM)
     uint8_t memory[65536];
 
     // Z80 CPU state

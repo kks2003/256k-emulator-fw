@@ -38,6 +38,7 @@ add_subdirectory(lib/tinyusb-new/src)
 add_executable(256k-emulator-fw
     src/main.c
     src/spectrum/z80emu.c
+    src/spectrum/z80bus.c
     src/spectrum/spectrum_ula.c
     src/spectrum/spectrum.c
     src/usb_host.c

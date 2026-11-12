@@ -51,12 +51,26 @@ void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val, int cycles) {
     }
 }
 
+static uint8_t spec_bus_in(z80_bus_t *bus, uint16_t port) {
+    return spec_in_byte((spectrum_t *)bus, port);
+}
+
+static void spec_bus_out(z80_bus_t *bus, uint16_t port, uint8_t val, int cycles) {
+    spec_out_byte((spectrum_t *)bus, port, val, cycles);
+}
+
 void spectrum_init(spectrum_t *spec, uint8_t *framebuffer) {
     memset(spec, 0, sizeof(*spec));
     spec->framebuffer = framebuffer;
 
     // Load Sinclair 48K ROM to 0x0000-0x3FFF
     memcpy(spec->memory, sinclair_48k_rom, sizeof(sinclair_48k_rom));
+
+    // 48K memory map: ROM (read only) + 48K RAM
+    z80bus_map(&spec->bus, 0x0000, 0x4000, spec->memory, NULL);
+    z80bus_map(&spec->bus, 0x4000, 0xC000, spec->memory + 0x4000, spec->memory + 0x4000);
+    spec->bus.in = spec_bus_in;
+    spec->bus.out = spec_bus_out;
 
     spectrum_reset(spec);
 }
