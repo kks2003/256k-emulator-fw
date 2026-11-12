@@ -1,0 +1,110 @@
+#include "usb_host.h"
+#include "tusb.h"
+#include "pio_usb.h"
+#include "ff.h"
+#include "diskio_usb.h"
+#include "lfs.h"
+#include "pico/stdlib.h"
+#include <stdio.h>
+#include <stdarg.h>
+#include <string.h>
+
+// DSK / LittleFS symbols required by diskio_usb.c
+uint8_t dsk_file_type = 0;
+FIL dsk_file_usb;
+lfs_file_t dsk_file_lfs;
+lfs_t *dsk_lfs_fs = NULL;
+
+#define PIN_USB_DM 30
+#define PIN_USB_DP 31
+
+static FATFS fatfs_drive;
+static volatile bool usb_msc_mounted = false;
+static scsi_inquiry_resp_t inquiry_resp;
+
+int usb_printf(const char *fmt, ...) {
+    char buf[256];
+    va_list args;
+    va_start(args, fmt);
+    int len = vsnprintf(buf, sizeof(buf) - 1, fmt, args);
+    va_end(args);
+    if (tud_cdc_connected()) {
+        tud_cdc_write(buf, len);
+        if (len > 0 && buf[len - 1] == '\n') {
+            tud_cdc_write_flush();
+        }
+    }
+    return len;
+}
+
+void init_usb_host(void) {
+    msc_fat_init();
+
+    pio_usb_configuration_t pio_cfg = {
+        .pin_dp = PIN_USB_DP,
+        .pio_tx_num = 1,
+        .sm_tx = 0,
+        .tx_ch = 1,
+        .pio_rx_num = 1,
+        .sm_rx = 1,
+        .sm_eop = 2,
+        .alarm_pool = NULL,
+        .debug_pin_rx = -1,
+        .debug_pin_eop = -1,
+        .skip_alarm_pool = false,
+        .pinout = (PIN_USB_DM < PIN_USB_DP) ? PIO_USB_PINOUT_DMDP : PIO_USB_PINOUT_DPDM
+    };
+
+    gpio_init(PIN_USB_DM);
+    gpio_init(PIN_USB_DP);
+    gpio_set_pulls(PIN_USB_DM, false, false);
+    gpio_set_pulls(PIN_USB_DP, false, false);
+
+    tuh_configure(1, TUH_CFGID_RPI_PIO_USB_CONFIGURATION, &pio_cfg);
+    tuh_init(1);
+    tud_init(0);
+}
+
+void usb_host_poll(void) {
+    tuh_task();
+    if (tud_cdc_connected()) {
+        tud_task();
+    }
+}
+
+void main_loop_task(void) {
+    tuh_task();
+}
+
+bool usb_is_drive_mounted(void) {
+    return usb_msc_mounted;
+}
+
+static bool inquiry_complete_cb(uint8_t dev_addr, tuh_msc_complete_data_t const* cb_data) {
+    (void)dev_addr;
+    (void)cb_data;
+    return true;
+}
+
+void tuh_msc_mount_cb(uint8_t dev_addr) {
+    uint8_t pdrv = msc_map_next_pdrv(dev_addr);
+    if (pdrv >= CFG_TUH_DEVICE_MAX) return;
+
+    msc_fat_plug_in(pdrv);
+    tuh_msc_inquiry(dev_addr, 0, &inquiry_resp, inquiry_complete_cb, 0);
+
+    char path[3] = "0:";
+    path[0] += pdrv;
+    if (f_mount(&fatfs_drive, path, 1) == FR_OK) {
+        usb_msc_mounted = true;
+    }
+}
+
+void tuh_msc_umount_cb(uint8_t dev_addr) {
+    uint8_t pdrv = msc_unmap_pdrv(dev_addr);
+    char path[3] = "0:";
+    path[0] += pdrv;
+    f_mount(NULL, path, 0);
+    msc_fat_unplug(pdrv);
+    usb_msc_mounted = false;
+}

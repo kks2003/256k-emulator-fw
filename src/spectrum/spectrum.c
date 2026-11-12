@@ -3,6 +3,7 @@
 #include "spectrum_rom.h"
 #include "dizzy_sna.h"
 #include "diag_sna.h"
+#include "commander.h"
 #include <string.h>
 
 uint8_t spec_in_byte(spectrum_t *spec, uint16_t port) {
@@ -71,6 +72,8 @@ void spectrum_reset(spectrum_t *spec) {
     spec->frame_count = 0;
     spec->flash_state = false;
     spec->kempston_joy = 0;
+    spec->ins_key_latched = false;
+    spec->lock_key_latched = false;
 
     memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
     memset(spec->tvc_rows, 0, sizeof(spec->tvc_rows));
@@ -147,12 +150,23 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
         spec->ins_key_latched = false;
     }
 
+    // LOCK (Row 7, Bit 4): Open / Close USB Commander (edge triggered)
+    if (r7 & 0x10) {
+        if (!spec->lock_key_latched) {
+            spec->lock_key_latched = true;
+            commander_toggle();
+            return;
+        }
+    } else {
+        spec->lock_key_latched = false;
+    }
+
     // Modifiers
     // TVC SHIFT: Row 6, Bit 3 -> Spectrum CAPS SHIFT
     if (r6 & 0x08) spec_press_key(spec, 0, 0); // Caps Shift
 
-    // TVC CTRL: Row 7, Bit 4 | ALT: Row 7, Bit 0 -> Spectrum SYMBOL SHIFT
-    if ((r7 & 0x10) || (r7 & 0x01)) spec_press_key(spec, 7, 1); // Symbol Shift
+    // TVC ALT: Row 7, Bit 0 -> Spectrum SYMBOL SHIFT
+    if (r7 & 0x01) spec_press_key(spec, 7, 1); // Symbol Shift
 
     // TVC DEL (Row 5, Bit 0) -> DELETE (Caps Shift + 0)
     if (r5 & 0x01) {

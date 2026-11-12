@@ -260,6 +260,9 @@ show_menu:
 	jp z, start_spectrum_diag
 
 	cp '4'
+	jp z, start_spectrum_commander
+
+	cp '5'
 	jr z, .exit_menu
 
 	cp $1B                     ; ESC
@@ -285,6 +288,10 @@ start_spectrum_dizzy:
 
 start_spectrum_diag:
 	ld a, 3
+	jr launch_emu
+
+start_spectrum_commander:
+	ld a, 4
 	jr launch_emu
 
 launch_emu:
@@ -425,13 +432,14 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n  ------------------------------\r\n"
-	db "   TVC256k++ MULTI-EMU v0.2.0\r\n"
+	db "   TVC256k++ MULTI-EMU v0.2.1\r\n"
 	db "  ------------------------------\r\n\r\n"
 	db "   [1] Sinclair ZX Spectrum 48K\r\n"
 	db "   [2] Dizzy - Prince of Yolkfolk\r\n"
 	db "   [3] Audio & Video Teszt\r\n"
-	db "   [4] Visszateres TVC BASIC-be\r\n\r\n"
-	db "   Valassz (1-4): ", 0
+	db "   [4] USB Commander (Pendrive)\r\n"
+	db "   [5] Visszateres TVC BASIC-be\r\n\r\n"
+	db "   Valassz (1-5): ", 0
 
 msg_exit:
 	db "\r\n\r\n  Visszateres a BASIC-be...\r\n\r\n", 0

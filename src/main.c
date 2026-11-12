@@ -11,6 +11,8 @@
 #include "hardware/pwm.h"
 
 #include "version.h"
+#include "usb_host.h"
+#include "commander.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -49,7 +51,7 @@
 // Audio DMA & PWM Subsystem (44.1 kHz, 16-bit stereo PWM DAC)
 #define AUDIO_SAMPLE_RATE       44100
 #define AUDIO_SAMPLES_PER_FRAME 882 // 44100 / 50
-#define AUDIO_DMA_CHAN          1
+#define AUDIO_DMA_CHAN          2
 #define AUDIO_TIMER_NUM         0
 
 static uint32_t audio_buffers[2][AUDIO_SAMPLES_PER_FRAME] __attribute__((aligned(4)));
@@ -190,17 +192,25 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 } else if (register_select == REG_EMU_COMMAND) {
                     if (data == 1) {
                         spectrum_reset(&spectrum);
+                        commander_close();
                         emu_running = true;
                     } else if (data == 2) {
                         spectrum_reset(&spectrum);
                         spectrum_load_dizzy(&spectrum);
+                        commander_close();
                         emu_running = true;
                     } else if (data == 3) {
                         spectrum_reset(&spectrum);
                         spectrum_load_diag(&spectrum);
+                        commander_close();
+                        emu_running = true;
+                    } else if (data == 4) {
+                        spectrum_reset(&spectrum);
+                        commander_open();
                         emu_running = true;
                     } else if (data == 0) {
                         emu_running = false;
+                        commander_close();
                         if (dma_channel_is_busy(AUDIO_DMA_CHAN)) dma_channel_abort(AUDIO_DMA_CHAN);
                         pwm_set_gpio_level(PIN_SOUND_LO, 128);
                         pwm_set_gpio_level(PIN_SOUND_HI, 128);
@@ -438,8 +448,12 @@ int main(void) {
     channel_config_set_transfer_data_size(&dma_cfg, DMA_SIZE_32);
     dma_channel_configure(0, &dma_cfg, &pio0->txf[0], NULL, 64, false);
 
-    // Initialize Audio Subsystem (GPIO 46/47, PWM, DMA Channel 1)
+    // Initialize Audio Subsystem (GPIO 46/47, PWM, DMA Channel 2)
     init_sound_hardware();
+
+    // Initialize USB Host & Commander
+    init_usb_host();
+    commander_init();
 
     // 8. Initialize Spectrum Emulator with back-buffer
     spectrum_init(&spectrum, tvc_overlay_fb[fb_render_idx]);
@@ -478,11 +492,18 @@ int main(void) {
             // Point emulator audio rendering to current back-buffer
             spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
 
-            // Update TVC keyboard matrix from shared memory (non-blocking!)
-            spectrum_update_tvc_keyboard(&spectrum, (const uint8_t *)tvc_kbd_matrix);
+            // Service USB Host tasks
+            usb_host_poll();
 
-            // Step 1 full Spectrum frame (69,888 cycles @ 3.5 MHz) into back-buffer
-            spectrum_step_frame(&spectrum);
+            if (commander_is_active()) {
+                // USB Commander active: update UI and render over display
+                commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
+                commander_render(tvc_overlay_fb[fb_render_idx]);
+            } else {
+                // Normal game running
+                spectrum_update_tvc_keyboard(&spectrum, (const uint8_t *)tvc_kbd_matrix);
+                spectrum_step_frame(&spectrum);
+            }
 
             // Double buffer flip: atomic swap of front and back buffers
             uint8_t cur_render = fb_render_idx;
