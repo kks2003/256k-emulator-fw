@@ -23,7 +23,7 @@ jobs:
 
       - name: Checkout Raspberry Pi Pico SDK
         run: |
-          git clone --depth 1 --branch 2.1.1 https://github.com/raspberrypi/pico-sdk.git $HOME/pico-sdk
+          git clone --depth 1 --branch 2.2.0 https://github.com/raspberrypi/pico-sdk.git $HOME/pico-sdk
           cd $HOME/pico-sdk
           git submodule update --init --depth 1
 
