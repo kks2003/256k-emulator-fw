@@ -1,12 +1,13 @@
 ; ==============================================================================
 ; TVC256k++ EMULATOR HOST BRIDGE (Z80)
 ; ==============================================================================
-; Ez a kod a TVC I/O ROM-jaban vagy autoboot programkent fut a TVC oldalan.
+; Ez a kod a TVC I/O ROM-jaban automatikusan lefut bekapcsolaskor (MOPS header).
 ; Feladata:
 ; 1. Felismeri a TVC256k++ kartyat.
-; 2. Bekapcsolja a grafikai overlay-t (256x240 @ 16 szin).
-; 3. Folyamatosan beolvassa a TVC fizikai billentyuzetet, es atadja az RP2350-nek.
-; 4. Figyeli az OSD Menu gombot (pl. ESC vagy F12 / Stop gomb).
+; 2. Bekapcsolja a grafikai overlay-t (256x240 @ 16 szin, Mode 3).
+; 3. Elinditja az RP2350 emulaciot.
+; 4. Folyamatosan beolvassa a TVC fizikai billentyuzetet (Port $03 / $58),
+;    es atadja az RP2350-nek a slot I/O porton ($D1/$D2).
 ; ==============================================================================
 
 	org $C000
@@ -14,31 +15,35 @@
 ; TVC Extension ROM Fejlec
 header:
 	db "MOPS"                   ; TVC Extension ROM azonosito
-	db 6, "EMU256"             ; Kartya nev (6 karakter)
-	dw ext_handler              ; EXT parancskezelo cime
-	dw init_handler             ; Reset / Boot inicializalo cime
+	db 6, "EMU256"             ; Kartya nev (6 karakter, $C004-$C00A)
+	dw init                     ; $C00B: Init rutin cime
+	db 0                        ; Funkciok szama (0)
 
 ; Konstansok
 REG_SYS_COMMAND             equ $00
 REG_SCREEN_VIDEOMODE        equ $A0
-REG_EMU_COMMAND             equ $D0     ; Emulacio vezerles (1: Reset, 2: Pause, 3: Menu)
-REG_EMU_KBD_ROW             equ $D1     ; TVC matrix sor index
+REG_EMU_COMMAND             equ $D0     ; Emulacio vezerles (1: Run, 2: Reset, 3: Menu)
+REG_EMU_KBD_ROW             equ $D1     ; TVC matrix sor index (0..9)
 REG_EMU_KBD_DATA            equ $D2     ; TVC matrix sor adat
 
-init_handler:
-	; Indulaskor engedelyezzuk az autostartot, vagy varunk a parancsra
-	ret
+init:
+	; IX tartalmazza a TVC altal kiosztott kartya-munkateruletet ($40, $70, $A0, $D0)
+	push ix
+	pop hl
+	ld a, l
+	sub $10
+	and $C0
+	rrca
+	rrca
+	add a, $10                 ; $10, $20, $30, vagy $40 a kartya valodi I/O portja
+	ld (card_base_port), a
 
-ext_handler:
-	; EXT parancs inditasa a BASIC-bol (pl. EXT EMU vagy EXT SPEC)
+	; Automatikus azonnali inditas az emulatorba
 	di
 	ld sp, $7FFF
 
-	; 1. TVC Slot es Port detektalas
-	ld a, $40                   ; Alapertelmezett slot 3 I/O bazis
-	ld (card_base_port), a
-
-	; 2. Overlay bekapcsolasa a TVC256k++ kartyan (videomode 3 = 16 szin overlay)
+ext_start:
+	; 1. Overlay bekapcsolasa a TVC256k++ kartyan (videomode 3 = 16 szin overlay)
 	ld a, (card_base_port)
 	ld c, a
 	ld a, REG_SCREEN_VIDEOMODE
@@ -48,7 +53,7 @@ ext_handler:
 	out (c), a
 	dec c
 
-	; 3. Emulacio inditasa (parancs 1 = RUN ZX SPECTRUM)
+	; 2. Emulacio inditasa (parancs 1 = RUN ZX SPECTRUM)
 	ld a, REG_EMU_COMMAND
 	out (c), a
 	inc c
@@ -56,9 +61,9 @@ ext_handler:
 	out (c), a
 	dec c
 
-	; 4. Billentyuzet-figyelo fohurok
+	; 3. Billentyuzet-figyelo fohurok
 bridge_loop:
-	; A TVC billentyuzetmátrix 10 sorbol all ($00 - $09)
+	; A TVC billentyuzetmatrix 10 sorbol all ($00 - $09)
 	ld b, 10
 	ld e, 0                     ; Sor szamlalo
 
@@ -93,8 +98,8 @@ bridge_loop:
 	inc e
 	djnz .scan_row
 
-	; Rovid kesleltetes (~15-20 ms) a kovetkezo billentyuzet lekerdezesig
-	ld h, 15
+	; Rovid kesleltetes (~10-15 ms) a kovetkezo billentyuzet lekerdezesig
+	ld h, 12
 .delay_outer:
 	ld b, 0
 .delay_inner:

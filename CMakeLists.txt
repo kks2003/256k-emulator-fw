@@ -31,7 +31,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.1.0")
+pico_set_program_version(256k-emulator-fw "0.1.1")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
@@ -56,6 +56,7 @@ target_link_libraries(256k-emulator-fw
     hardware_pio
     hardware_dma
     hardware_clocks
+    hardware_vreg
 )
 
 pico_add_extra_outputs(256k-emulator-fw)

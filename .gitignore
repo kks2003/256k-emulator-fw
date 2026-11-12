@@ -1,11 +1,13 @@
 # Build output
 build/
+release/
 *.bin
 *.hex
 *.elf
 *.uf2
 *.map
 *.lst
+*.sym
 
 # VS Code / IDE
 .vscode/
