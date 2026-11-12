@@ -34,18 +34,8 @@ static volatile bool usb_msc_mounted = false;
 static scsi_inquiry_resp_t inquiry_resp;
 
 int usb_printf(const char *fmt, ...) {
-    char buf[256];
-    va_list args;
-    va_start(args, fmt);
-    int len = vsnprintf(buf, sizeof(buf) - 1, fmt, args);
-    va_end(args);
-    if (tud_cdc_connected()) {
-        tud_cdc_write(buf, len);
-        if (len > 0 && buf[len - 1] == '\n') {
-            tud_cdc_write_flush();
-        }
-    }
-    return len;
+    (void)fmt;
+    return 0;
 }
 
 void init_usb_host(void) {

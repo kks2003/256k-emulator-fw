@@ -40,7 +40,6 @@ add_executable(256k-emulator-fw
     src/spectrum/z80emu.c
     src/spectrum/spectrum_ula.c
     src/spectrum/spectrum.c
-    src/usb_descriptors.c
     src/usb_host.c
     src/commander.c
     ${PICO_TINYUSB_PATH}/src/portable/raspberrypi/pio_usb/hcd_pio_usb.c
@@ -48,7 +47,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.2.1")
+pico_set_program_version(256k-emulator-fw "0.2.2")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
@@ -84,7 +83,6 @@ target_link_libraries(256k-emulator-fw
     hardware_pwm
     fatfs
     tinyusb_host
-    tinyusb_device
     pico_pio_usb
 )
 
