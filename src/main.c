@@ -64,7 +64,7 @@ static uint16_t nibble_table[256];
 
 static spectrum_t spectrum;
 static volatile bool emu_running = false;
-static volatile uint8_t video_mode = 3;  // Default to Mode 3 (16-color overlay)
+static volatile uint8_t video_mode = 0;  // Default to Mode 0 (TVC Native Display, overlay off)
 static volatile uint8_t register_select = 0;
 static volatile uint8_t register_kbd_row = 0;
 
@@ -141,6 +141,11 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) {
                     video_mode = data;
+                    if (video_mode != 0) {
+                        pio_sm_set_enabled(pio0, 0, true);
+                    } else {
+                        pio_sm_set_enabled(pio0, 0, false);
+                    }
                 } else if (register_select == REG_EMU_COMMAND) {
                     if (data == 1) {
                         multicore_fifo_push_blocking(2u << 24); // Reset emulator
@@ -266,7 +271,7 @@ int main(void) {
     uint gfx_offset = pio_add_program(pio0, &draw_overlay_new_program);
     draw_overlay_new_program_init(pio0, 0, gfx_offset, PIN_6M25, PIN_EC3);
     pio_sm_set_pins64(pio0, 0, 0); // EXTC = 0 (opaque)
-    pio_sm_set_enabled(pio0, 0, true);
+    pio_sm_set_enabled(pio0, 0, false); // Disabled until TVC sets video_mode != 0
 
     // 7. Initialize DMA Channel 0 for Scanline Output
     dma_channel_config dma_cfg = dma_channel_get_default_config(0);
@@ -281,6 +286,12 @@ int main(void) {
 
     // 9. Main Overlay Video Loop on Core 0
     while (1) {
+        if (video_mode == 0) {
+            // Mode 0: TVC native display active, overlay disabled
+            sleep_ms(1);
+            continue;
+        }
+
         // Wait for VSYNC
         while ((sio_hw->gpio_in & (1u << PIN_VSYNC)) != 0) { tight_loop_contents(); }
         while ((sio_hw->gpio_in & (1u << PIN_VSYNC)) == 0) { tight_loop_contents(); }
