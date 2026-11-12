@@ -207,7 +207,6 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
     if (r6 & 0x10) spec_press_key(spec, 7, 3); // N (Row 6, Bit 4)
     if (r7 & 0x80) spec_press_key(spec, 7, 2); // M (Row 7, Bit 7)
 }
-}
 
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size) {
     if (size < 49179) return false;
