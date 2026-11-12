@@ -283,6 +283,121 @@ bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size) {
     return true;
 }
 
+// .Z80 RLE: "ED ED nn bb" = nn times byte bb, everything else is literal.
+// Decodes exactly dst_len bytes; returns false if the input runs out first.
+static bool z80_decompress(const uint8_t *src, size_t src_len, uint8_t *dst, size_t dst_len) {
+    size_t si = 0, di = 0;
+    while (di < dst_len) {
+        if (si >= src_len) return false;
+        if (si + 3 < src_len && src[si] == 0xED && src[si + 1] == 0xED) {
+            uint8_t count = src[si + 2];
+            uint8_t val = src[si + 3];
+            si += 4;
+            for (uint8_t n = 0; n < count && di < dst_len; n++) dst[di++] = val;
+        } else {
+            dst[di++] = src[si++];
+        }
+    }
+    return true;
+}
+
+static inline uint16_t z80_word(const uint8_t *d, size_t off) {
+    return (uint16_t)(d[off] | (d[off + 1] << 8));
+}
+
+const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *d, size_t size) {
+    if (size < 30) return "Hibas .Z80 (tul rovid)";
+
+    uint16_t pc = z80_word(d, 6);
+    uint8_t flags1 = (d[12] == 0xFF) ? 1 : d[12];
+    size_t data_off;
+    bool v1 = (pc != 0);
+
+    if (!v1) {
+        // Version 2 / 3: extended header
+        if (size < 32) return "Hibas .Z80 fejlec";
+        uint16_t ext_len = z80_word(d, 30);
+        if (ext_len != 23 && ext_len != 54 && ext_len != 55) return "Ismeretlen .Z80 verzio";
+        if (size < 32u + ext_len) return "Hibas .Z80 fejlec";
+        uint8_t hw = d[34];
+        bool is48k = (ext_len == 23) ? (hw == 0 || hw == 1) : (hw == 0 || hw == 1 || hw == 3);
+        if (!is48k) return "128K .Z80 nem tamogatott";
+        pc = z80_word(d, 32);
+        data_off = 32u + ext_len;
+    } else {
+        data_off = 30;
+    }
+
+    // RAM contents (0x4000..0xFFFF)
+    if (v1) {
+        const uint8_t *src = d + data_off;
+        size_t src_len = size - data_off;
+        if (flags1 & 0x20) {
+            if (!z80_decompress(src, src_len, &spec->memory[0x4000], 49152)) {
+                spectrum_reset(spec);
+                return "Hibas .Z80 adat";
+            }
+        } else {
+            if (src_len < 49152) return "Hibas .Z80 (rovid adat)";
+            memcpy(&spec->memory[0x4000], src, 49152);
+        }
+    } else {
+        int pages_loaded = 0;
+        size_t off = data_off;
+        while (off + 3 <= size) {
+            uint16_t blen = z80_word(d, off);
+            uint8_t page = d[off + 2];
+            off += 3;
+            size_t src_len = (blen == 0xFFFF) ? 16384 : blen;
+            if (off + src_len > size) break;
+
+            uint16_t addr = 0;
+            if (page == 8) addr = 0x4000;
+            else if (page == 4) addr = 0x8000;
+            else if (page == 5) addr = 0xC000;
+
+            if (addr) {
+                bool ok = true;
+                if (blen == 0xFFFF) memcpy(&spec->memory[addr], d + off, 16384);
+                else ok = z80_decompress(d + off, src_len, &spec->memory[addr], 16384);
+                if (!ok) {
+                    spectrum_reset(spec);
+                    return "Hibas .Z80 lap";
+                }
+                pages_loaded++;
+            }
+            off += src_len;
+        }
+        if (pages_loaded < 3) {
+            spectrum_reset(spec);
+            return "Hianyos .Z80 (lapok)";
+        }
+    }
+
+    // Registers
+    spec->state.registers.word[Z80_AF] = (uint16_t)((d[0] << 8) | d[1]);
+    spec->state.registers.word[Z80_BC] = z80_word(d, 2);
+    spec->state.registers.word[Z80_HL] = z80_word(d, 4);
+    spec->state.registers.word[Z80_SP] = z80_word(d, 8);
+    spec->state.i = d[10];
+    spec->state.r = (d[11] & 0x7F) | ((flags1 & 0x01) << 7);
+    spec->border_color = (flags1 >> 1) & 0x07;
+    spec->state.registers.word[Z80_DE] = z80_word(d, 13);
+    spec->state.alternates[Z80_BC] = z80_word(d, 15);
+    spec->state.alternates[Z80_DE] = z80_word(d, 17);
+    spec->state.alternates[Z80_HL] = z80_word(d, 19);
+    spec->state.alternates[Z80_AF] = (uint16_t)((d[21] << 8) | d[22]);
+    spec->state.registers.word[Z80_IY] = z80_word(d, 23);
+    spec->state.registers.word[Z80_IX] = z80_word(d, 25);
+    spec->state.iff1 = d[27] ? 1 : 0;
+    spec->state.iff2 = d[28] ? 1 : 0;
+    spec->state.im = d[29] & 0x03;
+    spec->state.pc = pc;
+
+    memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
+    return NULL;
+}
+
 void spectrum_load_dizzy(spectrum_t *spec) {
     spectrum_load_sna(spec, dizzy_sna, sizeof(dizzy_sna));
     memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));

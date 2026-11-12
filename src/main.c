@@ -400,33 +400,26 @@ static void process_emu_command(void) {
     }
 }
 
-static uint32_t last_reset_time_ms = 0;
 static bool reset_pressed_latched = false;
 
 static void check_tvc_reset(void) {
     if (gpio_get(PIN_RESET) == 0) {
         if (!reset_pressed_latched) {
             reset_pressed_latched = true;
-            uint32_t now = to_ms_since_boot(get_absolute_time());
-            uint32_t diff = now - last_reset_time_ms;
-            last_reset_time_ms = now;
-
-            if (diff < 1200 && diff > 80) {
-                // Pressed TWICE quickly (within 1.2s) -> Double Reset -> Reboot RP2350
-                watchdog_reboot(0, 0, 0);
-            } else {
-                // SINGLE RESET (or first press):
-                // Stop emulation, turn off overlay, return cleanly to TVC BASIC!
-                // The overlay PIO belongs to Core 1: video_mode = 0 makes it
-                // switch the overlay off (EXTC = 1) at the end of the frame.
-                video_mode = 0;
-                emu_running = false;
-                pending_emu_cmd = EMU_CMD_NONE;
-                commander_close();
-                stop_audio();
-                spectrum_reset(&spectrum);
-                memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
-            }
+            // TVC RESET: stop emulation, turn off overlay, return to TVC BASIC.
+            // The card itself must NOT reboot here: the TVC reads the card's
+            // I/O ROM right after reset, so a rebooting RP2350 (the former
+            // "double reset -> watchdog_reboot") left the TVC without the
+            // card (no EXT menu) or crashed it.
+            // The overlay PIO belongs to Core 1: video_mode = 0 makes it
+            // switch the overlay off (EXTC = 1) at the end of the frame.
+            video_mode = 0;
+            emu_running = false;
+            pending_emu_cmd = EMU_CMD_NONE;
+            commander_close();
+            stop_audio();
+            spectrum_reset(&spectrum);
+            memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
         }
     } else {
         reset_pressed_latched = false;

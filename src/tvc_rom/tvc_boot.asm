@@ -74,6 +74,16 @@ init:
 	out (c), a
 	dec c
 
+	; Meleg reset (RESET gomb) eseten ($0B21 = $FF) NEM telepitjuk ujra az
+	; EXT hookot (ugyanigy, mint az eredeti TVC256k++ firmware):
+	; - a page 0 RAM-ban levo ugrokod es az EXT vektor megmarad,
+	; - a TVC OS meleg resetkor nem nullazza az EXT vektort, igy az ideiglenes
+	;   ISR ($0038) soha nem allna vissza, es elnyelne minden megszakitast
+	;   (billentyuzet halott, a gep "lefagy").
+	ld a, ($0B21)
+	inc a
+	ret z
+
 	; Beallitjuk az EXT vektort a TVC-ben
 	call setup_ext
 
@@ -432,7 +442,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.2.3\r\n"
+	db " TVC256k MULTI-EMU v0.2.5\r\n"
 	db " ========================\r\n\r\n"
 	db " [1] ZX Spectrum 48K\r\n"
 	db " [2] Dizzy (Yolkfolk)\r\n"

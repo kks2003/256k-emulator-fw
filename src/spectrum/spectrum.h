@@ -59,6 +59,10 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix);
 
 // Load snapshots
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size);
+
+// Load a 48K .Z80 snapshot (v1, v2, v3; compressed or not).
+// Returns NULL on success, otherwise a short (<= 28 char) error text.
+const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *data, size_t size);
 void spectrum_load_dizzy(spectrum_t *spec);
 void spectrum_load_diag(spectrum_t *spec);
 

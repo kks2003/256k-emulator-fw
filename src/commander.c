@@ -4,6 +4,7 @@
 #include "spectrum.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
 
 extern const uint8_t sinclair_48k_rom[];
 
@@ -12,7 +13,9 @@ extern const uint8_t sinclair_48k_rom[];
 
 static bool active = false;
 static char current_path[128] = "0:/";
-static char file_names[MAX_FILES][32];
+// Full (long) file names: a name cut to the display width can't be opened.
+#define MAX_NAME_LEN 96
+static char file_names[MAX_FILES][MAX_NAME_LEN];
 static bool is_directory[MAX_FILES];
 static int file_count = 0;
 static int selected_idx = 0;
@@ -22,8 +25,20 @@ static int input_cooldown = 0;
 static bool lock_latched = false;
 static bool esc_latched = false;
 
-// Snapshot load buffer (48K SNA)
-static uint8_t sna_buffer[49179];
+// Last load error (shown under the file list), empty if none
+static char status_msg[32] = "";
+
+static void set_status(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(status_msg, sizeof(status_msg), fmt, ap);
+    va_end(ap);
+}
+
+// Snapshot load buffer: 48K .SNA is exactly 49179 bytes, an uncompressed
+// v3 .Z80 is at most 32 + 55 + 3 * (3 + 16384) = 49248 bytes.
+#define SNAPSHOT_BUF_SIZE 49408
+static uint8_t sna_buffer[SNAPSHOT_BUF_SIZE];
 
 static bool has_extension(const char *name, const char *ext) {
     size_t nl = strlen(name);
@@ -58,7 +73,7 @@ static void reload_directory(void) {
 
     // Add parent directory option if not at root
     if (strcmp(current_path, "0:/") != 0 && strcmp(current_path, "0:") != 0) {
-        strncpy(file_names[file_count], "..", 31);
+        strcpy(file_names[file_count], "..");
         is_directory[file_count] = true;
         file_count++;
     }
@@ -68,10 +83,11 @@ static void reload_directory(void) {
         res = f_readdir(&dir, &fno);
         if (res != FR_OK || fno.fname[0] == 0) break;
         if (fno.fname[0] == '.') continue;
+        if (fno.fattrib & (AM_HID | AM_SYS)) continue;   // e.g. "System Volume Information"
+        if (strlen(fno.fname) >= MAX_NAME_LEN) continue; // could not be opened again
 
         if (fno.fattrib & AM_DIR) {
-            strncpy(file_names[file_count], fno.fname, 31);
-            file_names[file_count][31] = '\0';
+            strcpy(file_names[file_count], fno.fname);
             is_directory[file_count] = true;
             file_count++;
         }
@@ -83,11 +99,12 @@ static void reload_directory(void) {
         res = f_readdir(&dir, &fno);
         if (res != FR_OK || fno.fname[0] == 0) break;
         if (fno.fname[0] == '.') continue;
+        if (fno.fattrib & (AM_HID | AM_SYS)) continue;
+        if (strlen(fno.fname) >= MAX_NAME_LEN) continue;
 
         if (!(fno.fattrib & AM_DIR)) {
             if (has_extension(fno.fname, ".sna") || has_extension(fno.fname, ".z80")) {
-                strncpy(file_names[file_count], fno.fname, 31);
-                file_names[file_count][31] = '\0';
+                strcpy(file_names[file_count], fno.fname);
                 is_directory[file_count] = false;
                 file_count++;
             }
@@ -113,6 +130,12 @@ bool commander_is_active(void) {
 void commander_open(void) {
     active = true;
     input_cooldown = 10;
+    // The LOCK press that opened us (from the Spectrum keyboard handler) is
+    // still held: treat LOCK/ESC as already pressed, otherwise the very next
+    // frame would close the Commander again. They re-arm on release.
+    lock_latched = true;
+    esc_latched = true;
+    status_msg[0] = '\0';
     reload_directory();
 }
 
@@ -139,33 +162,69 @@ static void load_selected_file(spectrum_t *spec) {
                 strcpy(current_path, "0:/");
             }
         } else {
-            // Append subdirectory
+            // Append subdirectory (only if the path still fits)
             size_t len = strlen(current_path);
-            if (current_path[len - 1] != '/') {
+            bool need_slash = (current_path[len - 1] != '/');
+            if (len + need_slash + strlen(file_names[selected_idx]) >= sizeof(current_path)) {
+                set_status("Tul hosszu utvonal");
+                return;
+            }
+            if (need_slash) {
                 strcat(current_path, "/");
             }
             strcat(current_path, file_names[selected_idx]);
         }
+        status_msg[0] = '\0';
         reload_directory();
         return;
     }
 
-    // Load Snapshot (.SNA)
-    char full_path[160];
-    snprintf(full_path, sizeof(full_path), "%s/%s", current_path, file_names[selected_idx]);
+    // Load snapshot (.SNA = 48K snapshot, .Z80 = v1/v2/v3 48K snapshot)
+    char full_path[sizeof(current_path) + MAX_NAME_LEN + 2];
+    size_t plen = strlen(current_path);
+    snprintf(full_path, sizeof(full_path), "%s%s%s", current_path,
+             (plen > 0 && current_path[plen - 1] == '/') ? "" : "/",
+             file_names[selected_idx]);
 
     FIL fil;
     FRESULT res = f_open(&fil, full_path, FA_READ);
-    if (res == FR_OK) {
-        UINT bytes_read = 0;
-        f_read(&fil, sna_buffer, sizeof(sna_buffer), &bytes_read);
-        f_close(&fil);
+    if (res != FR_OK) {
+        set_status("Nem nyithato meg (%d)", (int)res);
+        return;
+    }
 
-        if (bytes_read >= 49179) {
-            spectrum_load_sna(spec, sna_buffer, bytes_read);
-            commander_close();
+    FSIZE_t fsize = f_size(&fil);
+    bool is_sna = has_extension(file_names[selected_idx], ".sna");
+    if (is_sna && fsize != 49179) {
+        f_close(&fil);
+        set_status(fsize > 49179 ? "128K .SNA nem tamogatott" : "Hibas .SNA meret");
+        return;
+    }
+    if (fsize > sizeof(sna_buffer)) {
+        f_close(&fil);
+        set_status("Tul nagy (128K?) .Z80");
+        return;
+    }
+
+    UINT bytes_read = 0;
+    res = f_read(&fil, sna_buffer, (UINT)fsize, &bytes_read);
+    f_close(&fil);
+    if (res != FR_OK || bytes_read != fsize) {
+        set_status("Olvasasi hiba (%d)", (int)res);
+        return;
+    }
+
+    if (is_sna) {
+        spectrum_load_sna(spec, sna_buffer, bytes_read);
+    } else {
+        const char *err = spectrum_load_z80(spec, sna_buffer, bytes_read);
+        if (err) {
+            set_status("%s", err);
+            return;
         }
     }
+    status_msg[0] = '\0';
+    commander_close();
 }
 
 void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
@@ -334,4 +393,7 @@ void commander_render(uint8_t *fb) {
     // Help Footer (rows 19 & 20)
     draw_string(fb, 1, 19, " [JOY/NYIL]:Valaszt [ENTER]:Tolt ", c_title, c_bg, 30);
     draw_string(fb, 1, 20, " [LOCK / ESC]: Vissza a jatekhoz ", c_frame, c_bg, 30);
+
+    // Status line (row 21): last load error, if any (light red)
+    draw_string(fb, 1, 21, status_msg, 12, c_bg, 30);
 }
