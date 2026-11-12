@@ -53,6 +53,9 @@
 // -----------------------------------------------------------------------------
 // GLOBAL STATE & BUFFERS
 // -----------------------------------------------------------------------------
+// TVC Extension space: 8 KB (0x0000 - 0x17FF ROM, 0x1800 - 0x1FFF RAM)
+static uint8_t tvc_rom_space[0x2000] __attribute__((aligned(4)));
+
 // Framebuffer: 256 x 240 pixels @ 4 bpp (128 bytes/line = 30720 bytes)
 static uint8_t tvc_overlay_fb[30720] __attribute__((aligned(4)));
 
@@ -62,11 +65,16 @@ static uint8_t line_buffer[2][256] __attribute__((aligned(4)));
 // Fast nibble expansion lookup table (converts 1 byte [2x 4-bit pixels] to 2 bytes)
 static uint16_t nibble_table[256];
 
+// Lock-free keyboard matrix state updated by Z80 bus handler
+static volatile uint8_t tvc_kbd_matrix[16];
+
 static spectrum_t spectrum;
 static volatile bool emu_running = false;
 static volatile uint8_t video_mode = 0;  // Default to Mode 0 (TVC Native Display, overlay off)
 static volatile uint8_t register_select = 0;
 static volatile uint8_t register_kbd_row = 0;
+
+static uint gfx_offset;
 
 // -----------------------------------------------------------------------------
 // BUS ACCESS HELPERS
@@ -93,11 +101,11 @@ static inline uint8_t get_data_in(void) {
 static void __not_in_flash_func(irq_handler_bus)(void) {
     uint32_t gpios = sio_hw->gpio_in;
 
-    // 1. EXPn: TVC Reading Extension ROM ($C000 - $DFFF)
+    // 1. EXPn: TVC Reading / Writing Extension Memory ($C000 - $DFFF, 8 KB)
     if ((gpios & (1u << PIN_EXPn)) == 0) {
-        uint16_t addr = (uint16_t)((gpios >> PIN_A0) & 0x3FFF);
+        uint16_t addr = (uint16_t)((gpios >> PIN_A0) & 0x1FFF);
         if ((gpios & (1u << PIN_RD)) == 0) {
-            uint8_t data = (addr < TVC_BOOT_ROM_SIZE) ? tvc_boot_rom[addr] : 0xFF;
+            uint8_t data = tvc_rom_space[addr];
             set_data_out(data);
             enable_data_bus();
             gpio_acknowledge_irq(PIN_EXPn, GPIO_IRQ_EDGE_FALL);
@@ -107,6 +115,10 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 tight_loop_contents();
             }
             disable_data_bus();
+        } else if (addr >= 0x1800) {
+            // Write to card RAM ($D800 - $DFFF)
+            tvc_rom_space[addr] = get_data_in();
+            gpio_acknowledge_irq(PIN_EXPn, GPIO_IRQ_EDGE_FALL);
         } else {
             gpio_acknowledge_irq(PIN_EXPn, GPIO_IRQ_EDGE_FALL);
         }
@@ -124,7 +136,7 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 data = register_select;
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) data = video_mode;
-                else if (register_select == REG_EMU_COMMAND) data = 1;
+                else if (register_select == REG_EMU_COMMAND) data = emu_running ? 1 : 0;
             }
             set_data_out(data);
             enable_data_bus();
@@ -141,20 +153,18 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) {
                     video_mode = data;
-                    if (video_mode != 0) {
-                        pio_sm_set_enabled(pio0, 0, true);
-                    } else {
-                        pio_sm_set_enabled(pio0, 0, false);
-                    }
                 } else if (register_select == REG_EMU_COMMAND) {
                     if (data == 1) {
+                        emu_running = true;
+                    } else if (data == 0) {
+                        emu_running = false;
+                    } else if (data == 2) {
                         multicore_fifo_push_blocking(2u << 24); // Reset emulator
                     }
                 } else if (register_select == REG_EMU_KBD_ROW) {
-                    register_kbd_row = data;
+                    register_kbd_row = data & 0x0F;
                 } else if (register_select == REG_EMU_KBD_DATA) {
-                    // Forward keyboard matrix row update to Core 1
-                    multicore_fifo_push_blocking((1u << 24) | ((uint32_t)register_kbd_row << 8) | data);
+                    tvc_kbd_matrix[register_kbd_row] = data;
                 }
             }
             gpio_acknowledge_irq(PIN_SLOTn, GPIO_IRQ_EDGE_FALL);
@@ -168,22 +178,22 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
 // -----------------------------------------------------------------------------
 void core1_entry(void) {
     spectrum_init(&spectrum, tvc_overlay_fb);
-    emu_running = true;
+    emu_running = false;
 
     while (1) {
         if (emu_running) {
-            // Check for FIFO messages from Core 0
+            // Check for FIFO messages (e.g. reset command)
             while (multicore_fifo_rvalid()) {
                 uint32_t msg = multicore_fifo_pop_blocking();
                 uint8_t cmd = (uint8_t)(msg >> 24);
-                uint8_t row = (uint8_t)(msg >> 8);
-                uint8_t val = (uint8_t)msg;
-
-                if (cmd == 1) {
-                    spectrum_update_tvc_keyboard(&spectrum, row, val);
-                } else if (cmd == 2) {
+                if (cmd == 2) {
                     spectrum_reset(&spectrum);
                 }
+            }
+
+            // Update TVC keyboard matrix from shared memory (non-blocking!)
+            for (int r = 0; r < 10; r++) {
+                spectrum_update_tvc_keyboard(&spectrum, (uint8_t)r, tvc_kbd_matrix[r]);
             }
 
             // Step 1 full Spectrum frame (20ms)
@@ -214,6 +224,20 @@ static inline void transfer_line_dma(const uint8_t *line) {
     }
     pio_sm_put_blocking(pio0, 0, 255); // 256 pixels
     dma_channel_set_read_addr(0, line, true);
+}
+
+static void prepare_for_start_gfx_pio(void) {
+    pio_sm_set_enabled(pio0, 0, false);
+    if (dma_channel_is_busy(0)) {
+        dma_channel_abort(0);
+    }
+    while (dma_channel_is_busy(0)) {
+        tight_loop_contents();
+    }
+    pio_sm_clear_fifos(pio0, 0);
+    pio_sm_restart(pio0, 0);
+    pio_sm_exec(pio0, 0, pio_encode_jmp(gfx_offset));
+    pio_sm_set_enabled(pio0, 0, true);
 }
 
 int main(void) {
@@ -251,9 +275,18 @@ int main(void) {
         gpio_set_slew_rate(pin, GPIO_SLEW_RATE_FAST);
     }
 
-    // PHANTOM & EXTC pins
+    // PHANTOM pin
     gpio_init(PIN_PHANTOM);
     gpio_set_dir(PIN_PHANTOM, GPIO_IN);
+
+    // EXTC pin (GPIO 45): Default HIGH (1 = TRANSPARENT, TVC native display visible!)
+    gpio_init(PIN_EXTC);
+    gpio_set_dir(PIN_EXTC, GPIO_OUT);
+    gpio_put(PIN_EXTC, 1);
+
+    // Copy TVC boot ROM to extension memory buffer & clear matrix
+    memcpy(tvc_rom_space, tvc_boot_rom, sizeof(tvc_boot_rom));
+    memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
 
     // 4. Register Bus Interrupt Handler
     irq_set_exclusive_handler(IO_IRQ_BANK0, irq_handler_bus);
@@ -264,13 +297,13 @@ int main(void) {
 
     // 5. Initialize Precomputed Tables & Framebuffer
     init_tables();
-    memset(tvc_overlay_fb, 0x00, sizeof(tvc_overlay_fb)); // Start with black border
+    memset(tvc_overlay_fb, 0x00, sizeof(tvc_overlay_fb));
 
     // 6. Initialize Overlay PIO
     pio_set_gpio_base(pio0, 16);
-    uint gfx_offset = pio_add_program(pio0, &draw_overlay_new_program);
+    gfx_offset = pio_add_program(pio0, &draw_overlay_new_program);
     draw_overlay_new_program_init(pio0, 0, gfx_offset, PIN_6M25, PIN_EC3);
-    pio_sm_set_pins64(pio0, 0, 0); // EXTC = 0 (opaque)
+    pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC); // EXTC = 1 (transparent)
     pio_sm_set_enabled(pio0, 0, false); // Disabled until TVC sets video_mode != 0
 
     // 7. Initialize DMA Channel 0 for Scanline Output
@@ -285,11 +318,24 @@ int main(void) {
     multicore_launch_core1(core1_entry);
 
     // 9. Main Overlay Video Loop on Core 0
+    bool overlay_active = false;
+
     while (1) {
         if (video_mode == 0) {
             // Mode 0: TVC native display active, overlay disabled
+            if (overlay_active) {
+                pio_sm_set_enabled(pio0, 0, false);
+                pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
+                gpio_put(PIN_EXTC, 1);
+                overlay_active = false;
+            }
             sleep_ms(1);
             continue;
+        }
+
+        if (!overlay_active) {
+            prepare_for_start_gfx_pio();
+            overlay_active = true;
         }
 
         // Wait for VSYNC
