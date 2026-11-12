@@ -74,23 +74,25 @@ A mikrokontroller két magja szigorúan elválasztott feladatokat végez:
 
 ## ⌨️ TVC Billentyűzet- és Botkormány-kiosztás
 
-A TVC billentyűzetmátrix és botkormányok automatikusan le vannak képezve a Spectrum és a Kempston interfészre:
+A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a billentyűzet) közvetlenül le vannak képezve a Spectrum és a Kempston interfészre:
 
-| TVC Gomb / Irány | ZX Spectrum 48K Funkció | Kempston Joystick (Port $1F) |
+| TVC Fizikai Gomb / Irány | ZX Spectrum 48K Funkció | Kempston Joystick (Port $1F) |
 | :--- | :--- | :---: |
-| **A..Z, 0..9** | Normál alfanumerikus karakterek | - |
-| **SPACE / ENTER** | Space / Enter | - |
+| **A..Z, 0..9** (magyar QWERTZ) | A gombon szereplő betű (a felső sorban lévő fizikai `Z` gomb a Spectrum `Z`-t, az alsó sorban lévő `Y` az `Y`-t üti) | - |
+| **RETURN** | **ENTER** | - |
+| **DEL** | **DELETE** (`Caps Shift + 0`) | - |
+| **SPACE** | **SPACE** | - |
 | **SHIFT** | `CAPS SHIFT` | - |
 | **ALT / CTRL** | `SYMBOL SHIFT` | - |
-| **ESC / STOP** | `BREAK` (`Caps Shift + Space`) | - |
-| **DELETE / ERASE** | `DELETE` (`Caps Shift + 0`) | - |
-| **Kurzor Fel** | Cursor UP (`Caps Shift + 7`) | Irány: Fel |
-| **Kurzor Le** | Cursor DOWN (`Caps Shift + 6`) | Irány: Le |
-| **Kurzor Balra** | Cursor LEFT (`Caps Shift + 5`) | Irány: Balra |
-| **Kurzor Jobbra** | Cursor RIGHT (`Caps Shift + 8`) | Irány: Jobbra |
-| **TVC Botkormány 1 / 2** | Cursor / Sinclair vezérlés | Teljes 4-irányú botkormány + Tűz |
-| **F1 Gomb** | **Spectrum Reset** (48K BASIC indítás) | - |
-| **F6 Gomb** | **Gyors játékbetöltés** (beépített *Pooyan* azonnali indítása) | - |
+| **ESC** | `BREAK` (`Caps Shift + Space`) | - |
+| **ALT + ESC** | **Spectrum Reset** (újraindítás a 48K BASIC-be) | - |
+| **INS** | **Gyors játékbetöltés** (beépített *Pooyan* azonnali indítása) | - |
+| **Beépített TVC Botkormány: Fel** | Cursor UP (`Caps Shift + 7`) | Irány: Fel |
+| **Beépített TVC Botkormány: Le** | Cursor DOWN (`Caps Shift + 6`) | Irány: Le |
+| **Beépített TVC Botkormány: Balra** | Cursor LEFT (`Caps Shift + 5`) | Irány: Balra |
+| **Beépített TVC Botkormány: Jobbra** | Cursor RIGHT (`Caps Shift + 8`) | Irány: Jobbra |
+| **Beépített TVC Botkormány: Tűz** (benyomás) | Space / Tűzgomb | Tűzgomb |
+| **Külső Botkormány (Joystick 2)** | Szabványos Kempston vezérlés | Teljes 4 irány + Tűz |
 
 ---
 

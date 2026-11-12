@@ -132,28 +132,33 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
     if (r0 & (1 << 1)) spec_press_key(spec, 3, 2); // 3
     if (r0 & (1 << 2)) spec_press_key(spec, 3, 1); // 2
     if (r0 & (1 << 4)) spec_press_key(spec, 4, 4); // 6
-    if (r0 & (1 << 5)) { spec_press_key(spec, 0, 0); spec_press_key(spec, 7, 0); } // ESC -> BREAK (Caps+Space)
     if (r0 & (1 << 6)) spec_press_key(spec, 3, 0); // 1
     if (r0 & (1 << 7)) spec_press_key(spec, 3, 3); // 4
 
+    // ESC: ALT+ESC = Reset Spectrum, sima ESC = BREAK (Caps Shift + Space)
+    if (r0 & (1 << 5)) {
+        if (spec->tvc_rows[7] & (1 << 0)) { // ALT is lenyomva
+            spectrum_reset(spec);
+        } else {
+            spec_press_key(spec, 0, 0); // Caps Shift
+            spec_press_key(spec, 7, 0); // Space -> BREAK
+        }
+    }
+
     // Row 1
     uint8_t r1 = spec->tvc_rows[1];
-    if (r1 & (1 << 0)) { // F6: Quick-load embedded test game
-        spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
-    }
     if (r1 & (1 << 1)) spec_press_key(spec, 4, 2); // 8
     if (r1 & (1 << 2)) spec_press_key(spec, 4, 1); // 9
     if (r1 & (1 << 3)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 6, 3); } // - -> Sym+J
     if (r1 & (1 << 6)) spec_press_key(spec, 4, 0); // 0
     if (r1 & (1 << 7)) spec_press_key(spec, 4, 3); // 7
 
-    // Row 2
+    // Row 2 (QWERTZ: TVC-n T utan a Z jon!)
     uint8_t r2 = spec->tvc_rows[2];
     if (r2 & (1 << 0)) spec_press_key(spec, 2, 4); // T
     if (r2 & (1 << 1)) spec_press_key(spec, 2, 2); // E
     if (r2 & (1 << 2)) spec_press_key(spec, 2, 1); // W
-    if (r2 & (1 << 4)) spec_press_key(spec, 5, 4); // Y
-    if (r2 & (1 << 5)) spectrum_reset(spec); // F1: Reset Spectrum
+    if (r2 & (1 << 4)) spec_press_key(spec, 0, 1); // Z gomb (Spectrum 'Z')
     if (r2 & (1 << 6)) spec_press_key(spec, 2, 0); // Q
     if (r2 & (1 << 7)) spec_press_key(spec, 2, 3); // R
 
@@ -175,22 +180,22 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
 
     // Row 5
     uint8_t r5 = spec->tvc_rows[5];
-    if (r5 & (1 << 0)) { spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 0); } // DEL -> Caps+0
+    if (r5 & (1 << 0)) { spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 0); } // DEL -> DELETE (Caps+0)
     if (r5 & (1 << 1)) spec_press_key(spec, 6, 2); // K
     if (r5 & (1 << 2)) spec_press_key(spec, 6, 1); // L
     if (r5 & (1 << 3)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 5, 1); } // : -> Sym+O
-    if (r5 & (1 << 4)) spec_press_key(spec, 6, 0); // ENTER
+    if (r5 & (1 << 4)) spec_press_key(spec, 6, 0); // RETURN -> Spectrum ENTER
     if (r5 & (1 << 6)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 5, 2); } // ; -> Sym+I
     if (r5 & (1 << 7)) spec_press_key(spec, 6, 3); // J
 
-    // Row 6
+    // Row 6 (QWERTZ: TVC-n a lent a Shift es X kozott Y van!)
     uint8_t r6 = spec->tvc_rows[6];
     if (r6 & (1 << 0)) spec_press_key(spec, 7, 4); // B
     if (r6 & (1 << 1)) spec_press_key(spec, 0, 3); // C
     if (r6 & (1 << 2)) spec_press_key(spec, 0, 2); // X
     if (r6 & (1 << 3)) spec_press_key(spec, 0, 0); // SHIFT -> CAPS SHIFT
     if (r6 & (1 << 4)) spec_press_key(spec, 7, 3); // N
-    if (r6 & (1 << 6)) spec_press_key(spec, 0, 1); // Z
+    if (r6 & (1 << 6)) spec_press_key(spec, 5, 4); // Y gomb (Spectrum 'Y')
     if (r6 & (1 << 7)) spec_press_key(spec, 0, 4); // V
 
     // Row 7
@@ -198,31 +203,37 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
     if (r7 & (1 << 0)) spec_press_key(spec, 7, 1); // ALT -> SYMBOL SHIFT
     if (r7 & (1 << 1)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 7, 3); } // , -> Sym+N
     if (r7 & (1 << 2)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 7, 2); } // . -> Sym+M
-    if (r7 & (1 << 3)) { spec_press_key(spec, 0, 0); spec_press_key(spec, 7, 0); } // STOP -> BREAK
     if (r7 & (1 << 4)) spec_press_key(spec, 7, 1); // CTRL -> SYMBOL SHIFT
     if (r7 & (1 << 5)) spec_press_key(spec, 7, 0); // SPACE
     if (r7 & (1 << 6)) { spec_press_key(spec, 7, 1); spec_press_key(spec, 0, 4); } // / -> Sym+V
     if (r7 & (1 << 7)) spec_press_key(spec, 7, 2); // M
 
-    // Row 8: Cursor keys & JOY1
+    // Row 8: TVC Beépített Botkormány (Joystick 1) & INS gomb
     uint8_t r8 = spec->tvc_rows[8];
-    if (r8 & (1 << 1)) { // UP
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 3); // Caps+7
-        spec->kempston_joy |= 0x08; // UP
+    if (r8 & (1 << 0)) { // INS gomb: Gyors játékbetöltés (Pooyan)
+        spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
     }
-    if (r8 & (1 << 2)) { // DOWN
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 4); // Caps+6
-        spec->kempston_joy |= 0x04; // DOWN
+    if (r8 & (1 << 1)) { // Botkormány FEL
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 3); // Caps+7 (Cursor UP)
+        spec->kempston_joy |= 0x08; // Kempston UP
     }
-    if (r8 & (1 << 3)) spec->kempston_joy |= 0x10; // JOY1 FIRE
-    if (r8 & (1 << 4)) spec->kempston_joy |= 0x10; // JOY1 FIRE2
-    if (r8 & (1 << 5)) { // RIGHT
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 2); // Caps+8
-        spec->kempston_joy |= 0x01; // RIGHT
+    if (r8 & (1 << 2)) { // Botkormány LE
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 4); // Caps+6 (Cursor DOWN)
+        spec->kempston_joy |= 0x04; // Kempston DOWN
     }
-    if (r8 & (1 << 6)) { // LEFT
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 3, 4); // Caps+5
-        spec->kempston_joy |= 0x02; // LEFT
+    if (r8 & (1 << 3)) { // Botkormány TŰZ (benyomás)
+        spec->kempston_joy |= 0x10; // Kempston FIRE
+    }
+    if (r8 & (1 << 4)) { // Botkormány TŰZ 2
+        spec->kempston_joy |= 0x10;
+    }
+    if (r8 & (1 << 5)) { // Botkormány JOBBRA
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 2); // Caps+8 (Cursor RIGHT)
+        spec->kempston_joy |= 0x01; // Kempston RIGHT
+    }
+    if (r8 & (1 << 6)) { // Botkormány BALRA
+        spec_press_key(spec, 0, 0); spec_press_key(spec, 3, 4); // Caps+5 (Cursor LEFT)
+        spec->kempston_joy |= 0x02; // Kempston LEFT
     }
 
     // Row 9: JOY2
