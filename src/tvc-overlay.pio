@@ -4,15 +4,6 @@
 ; SPDX-License-Identifier: BSD-3-Clause
 ;
 
-.program reset_rp2350
-.wrap_target
-  wait 0 pin 0
-  irq 0
-  wait 1 pin 0
-.wrap
-
-; SET pin 0 should be mapped to your LED GPIO
-
 ; 6m25 (0), border(1), hsync(2), vsync(3)
 
 .program draw_overlay_new
@@ -123,13 +114,5 @@ int draw_overlay_new_program_init(PIO pio, uint sm, uint offset, uint in_pin_sta
     sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
     return pio_sm_init(pio, sm, offset, &c);
 }
-
-void reset_rp2350_program_init(PIO pio, uint sm, uint offset, uint start_in_pin) {
-    pio_sm_config c = reset_rp2350_program_get_default_config(offset);
-    sm_config_set_in_pin_base(&c, start_in_pin);
-    sm_config_set_in_pin_count(&c, 1);
-    pio_sm_init(pio, sm, offset, &c);
-}
-
 
 %}

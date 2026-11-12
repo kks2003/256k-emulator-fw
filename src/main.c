@@ -7,7 +7,6 @@
 #include "hardware/pio.h"
 #include "hardware/dma.h"
 #include "hardware/irq.h"
-#include "hardware/watchdog.h"
 #include "hardware/structs/sio.h"
 
 #include "version.h"
@@ -57,8 +56,12 @@
 // TVC Extension space: 8 KB (0x0000 - 0x17FF ROM, 0x1800 - 0x1FFF RAM)
 static uint8_t tvc_rom_space[0x2000] __attribute__((aligned(4)));
 
-// Framebuffer: 256 x 240 pixels @ 4 bpp (128 bytes/line = 30720 bytes)
-static uint8_t tvc_overlay_fb[30720] __attribute__((aligned(4)));
+// Double Framebuffer: 256 x 240 pixels @ 4 bpp (128 bytes/line = 30720 bytes)
+// Buffer 0 and Buffer 1 allow zero-tearing double buffering:
+// Core 0 renders to back buffer; Core 1 displays front buffer via PIO DMA.
+static uint8_t tvc_overlay_fb[2][30720] __attribute__((aligned(4)));
+static volatile uint8_t fb_display_idx = 0; // Read by Core 1 video loop
+static volatile uint8_t fb_render_idx  = 1; // Written by Core 0 Spectrum engine
 
 // Double-buffered line buffer for DMA transfer to PIO (256 bytes per scanline)
 static uint8_t line_buffer[2][256] __attribute__((aligned(4)));
@@ -74,30 +77,9 @@ static volatile bool emu_running = false;
 static volatile uint8_t video_mode = 0;  // Default to Mode 0 (TVC Native Display, overlay off)
 static volatile uint8_t register_select = 0;
 static volatile uint8_t register_kbd_row = 0;
-static volatile bool core1_vsync_trigger = false;
+static volatile bool core0_vsync_trigger = false;
 
 static uint gfx_offset;
-static absolute_time_t last_reset_time;
-
-// -----------------------------------------------------------------------------
-// HARDWARE TVC RESET HANDLER (PIO0_IRQ_0)
-// -----------------------------------------------------------------------------
-static void reset_handler(void) {
-    uint64_t diff = absolute_time_diff_us(last_reset_time, get_absolute_time());
-    if (diff > 1000000) { // More than 1s since last reset
-        last_reset_time = get_absolute_time();
-        video_mode = 0;
-        emu_running = false;
-        pio_sm_set_enabled(pio0, 0, false);
-        pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
-        gpio_put(PIN_EXTC, 1);
-        spectrum_reset(&spectrum);
-    } else {
-        // Double-tap reset within 1 second -> hardware reboot MCU
-        watchdog_reboot(0, 0, 0);
-    }
-    pio_interrupt_clear(pio0, 0);
-}
 
 // -----------------------------------------------------------------------------
 // BUS ACCESS HELPERS
@@ -119,12 +101,25 @@ static inline uint8_t get_data_in(void) {
 }
 
 // -----------------------------------------------------------------------------
-// BUS INTERRUPT HANDLER (IO_IRQ_BANK0)
+// BUS & HARDWARE RESET INTERRUPT HANDLER (IO_IRQ_BANK0 on Core 0)
 // -----------------------------------------------------------------------------
 static void __not_in_flash_func(irq_handler_bus)(void) {
     uint32_t gpios = sio_hw->gpio_in;
 
-    // 1. EXPn: TVC Reading / Writing Extension Memory ($C000 - $DFFF, 8 KB)
+    // 1. PIN_RESET: TVC Hardware Reset Button Pressed
+    if ((gpios & (1u << PIN_RESET)) == 0) {
+        gpio_acknowledge_irq(PIN_RESET, GPIO_IRQ_EDGE_FALL);
+        video_mode = 0;
+        emu_running = false;
+        pio_sm_set_enabled(pio0, 0, false);
+        pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
+        gpio_put(PIN_EXTC, 1);
+        spectrum_reset(&spectrum);
+        memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
+        return;
+    }
+
+    // 2. EXPn: TVC Reading / Writing Extension Memory ($C000 - $DFFF, 8 KB)
     if ((gpios & (1u << PIN_EXPn)) == 0) {
         uint16_t addr = (uint16_t)((gpios >> PIN_A0) & 0x1FFF);
         if ((gpios & (1u << PIN_RD)) == 0) {
@@ -148,7 +143,7 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
         return;
     }
 
-    // 2. SLOTn: TVC accessing Slot I/O Ports ($10..$17, $20..$27, etc.)
+    // 3. SLOTn: TVC accessing Slot I/O Ports ($10..$17, $20..$27, etc.)
     if ((gpios & (1u << PIN_SLOTn)) == 0) {
         uint8_t port_offset = (uint8_t)((gpios >> PIN_A0) & 0x07);
 
@@ -182,7 +177,7 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                     } else if (data == 0) {
                         emu_running = false;
                     } else if (data == 2) {
-                        multicore_fifo_push_blocking(2u << 24); // Reset emulator
+                        spectrum_reset(&spectrum);
                     }
                 } else if (register_select == REG_EMU_KBD_ROW) {
                     register_kbd_row = data & 0x0F;
@@ -197,53 +192,10 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
 }
 
 // -----------------------------------------------------------------------------
-// CORE 1: EMULATOR ENGINE (ZX Spectrum 48K)
+// CORE 1: DEDICATED OVERLAY VIDEO DISPLAY ENGINE (NO INTERRUPTS!)
 // -----------------------------------------------------------------------------
-void core1_entry(void) {
-    spectrum_init(&spectrum, tvc_overlay_fb);
-    emu_running = false;
-
-    while (1) {
-        if (emu_running) {
-            // Wait for 50 Hz VSYNC trigger from Core 0
-            while (!core1_vsync_trigger && emu_running) {
-                tight_loop_contents();
-            }
-            core1_vsync_trigger = false;
-
-            // Check for FIFO messages (e.g. reset command)
-            while (multicore_fifo_rvalid()) {
-                uint32_t msg = multicore_fifo_pop_blocking();
-                uint8_t cmd = (uint8_t)(msg >> 24);
-                if (cmd == 2) {
-                    spectrum_reset(&spectrum);
-                }
-            }
-
-            // Update TVC keyboard matrix from shared memory (non-blocking!)
-            for (int r = 0; r < 10; r++) {
-                spectrum_update_tvc_keyboard(&spectrum, (uint8_t)r, tvc_kbd_matrix[r]);
-            }
-
-            // Step 1 full Spectrum frame (69,888 cycles @ 3.5 MHz = 20ms)
-            spectrum_step_frame(&spectrum);
-        } else {
-            sleep_ms(10);
-        }
-    }
-}
-
-// -----------------------------------------------------------------------------
-// CORE 0: INITIALIZATION & OVERLAY DISPLAY ENGINE
-// -----------------------------------------------------------------------------
-static void init_tables(void) {
-    for (int i = 0; i < 256; i++) {
-        uint8_t p0 = (uint8_t)((i >> 4) & 0x0F);
-        uint8_t p1 = (uint8_t)(i & 0x0F);
-        nibble_table[i] = (uint16_t)(p0 | (p1 << 8));
-    }
-}
-
+// Running video display on Core 1 without interrupts ensures zero jitter,
+// perfect horizontal line synchronization, and rock-solid video output.
 static inline void transfer_line_dma(const uint8_t *line) {
     while (dma_channel_is_busy(0)) {
         tight_loop_contents();
@@ -267,6 +219,85 @@ static void prepare_for_start_gfx_pio(void) {
     pio_sm_put_blocking(pio0, 0, 0x19750605); // Satisfies initial 'out NULL, 32'
 }
 
+void core1_video_entry(void) {
+    bool overlay_active = false;
+
+    while (1) {
+        if (video_mode == 0) {
+            // Mode 0: TVC native display active, overlay disabled
+            if (overlay_active) {
+                pio_sm_set_enabled(pio0, 0, false);
+                pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
+                gpio_put(PIN_EXTC, 1);
+                overlay_active = false;
+            }
+            sleep_ms(1);
+            continue;
+        }
+
+        if (!overlay_active) {
+            prepare_for_start_gfx_pio();
+            overlay_active = true;
+        }
+
+        // 1. Wait for TVC VSYNC pulse (falling edge then rising edge)
+        while ((sio_hw->gpio_in & (1u << PIN_VSYNC)) != 0) { tight_loop_contents(); }
+        while ((sio_hw->gpio_in & (1u << PIN_VSYNC)) == 0) { tight_loop_contents(); }
+
+        // Trigger Core 0 for 50 Hz frame calculation
+        core0_vsync_trigger = true;
+
+        // Display current front buffer
+        uint8_t disp_idx = fb_display_idx;
+        const uint8_t *fb = tvc_overlay_fb[disp_idx];
+
+        // 2. Line 0: Pre-render and arm DMA BEFORE active BORDER begins
+        const uint8_t *src0 = &fb[0];
+        uint16_t *dst0 = (uint16_t *)line_buffer[0];
+        for (int i = 0; i < 128; i++) {
+            dst0[i] = nibble_table[src0[i]];
+        }
+        transfer_line_dma(line_buffer[0]);
+
+        // Wait for line 0 active border to begin (BORDER goes HIGH)
+        while ((sio_hw->gpio_in & (1u << PIN_BORDER)) == 0) { tight_loop_contents(); }
+
+        // 3. Lines 1 to 239: Pipelined rendering
+        for (int y = 1; y < 240; y++) {
+            int buf_idx = y & 1;
+            const uint8_t *src = &fb[y * 128];
+            uint16_t *dst = (uint16_t *)line_buffer[buf_idx];
+
+            for (int i = 0; i < 128; i++) {
+                dst[i] = nibble_table[src[i]];
+            }
+
+            // Arm DMA with line y while line y-1 is currently displaying on TV
+            transfer_line_dma(line_buffer[buf_idx]);
+
+            // Wait for line y-1 active border to finish (right edge)
+            while ((sio_hw->gpio_in & (1u << PIN_BORDER)) != 0) { tight_loop_contents(); }
+
+            // Wait for line y active border to begin (left edge)
+            while ((sio_hw->gpio_in & (1u << PIN_BORDER)) == 0) { tight_loop_contents(); }
+        }
+
+        // Wait for last line to finish active display
+        while ((sio_hw->gpio_in & (1u << PIN_BORDER)) != 0) { tight_loop_contents(); }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// CORE 0: INITIALIZATION & SPECTRUM EMULATOR ENGINE
+// -----------------------------------------------------------------------------
+static void init_tables(void) {
+    for (int i = 0; i < 256; i++) {
+        uint8_t p0 = (uint8_t)((i >> 4) & 0x0F);
+        uint8_t p1 = (uint8_t)(i & 0x0F);
+        nibble_table[i] = (uint16_t)(p0 | (p1 << 8));
+    }
+}
+
 int main(void) {
     // 1. Voltage & System Clock: 336 MHz @ 1.25V (Official TVC256k++ config)
     vreg_set_voltage(VREG_VOLTAGE_1_25);
@@ -287,6 +318,7 @@ int main(void) {
         gpio_init(bus_inputs[i]);
         gpio_set_dir(bus_inputs[i], GPIO_IN);
     }
+    gpio_pull_up(PIN_RESET);
 
     // Address pins: A0..A13 (GPIO 9..22)
     for (int pin = PIN_A0; pin <= PIN_A0 + 13; pin++) {
@@ -315,14 +347,15 @@ int main(void) {
     memcpy(tvc_rom_space, tvc_boot_rom, sizeof(tvc_boot_rom));
     memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
 
-    // 4. Register Bus Interrupt Handler
+    // 4. Register Bus Interrupt Handler on Core 0
     irq_set_exclusive_handler(IO_IRQ_BANK0, irq_handler_bus);
     gpio_set_irq_enabled(PIN_EXPn, GPIO_IRQ_EDGE_FALL, true);
     gpio_set_irq_enabled(PIN_SLOTn, GPIO_IRQ_EDGE_FALL, true);
+    gpio_set_irq_enabled(PIN_RESET, GPIO_IRQ_EDGE_FALL, true);
     irq_set_priority(IO_IRQ_BANK0, 0x00);
     irq_set_enabled(IO_IRQ_BANK0, true);
 
-    // 5. Initialize Precomputed Tables & Framebuffer
+    // 5. Initialize Precomputed Tables & Framebuffers
     init_tables();
     memset(tvc_overlay_fb, 0x00, sizeof(tvc_overlay_fb));
 
@@ -333,16 +366,7 @@ int main(void) {
     pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC); // EXTC = 1 (transparent)
     pio_sm_set_enabled(pio0, 0, false); // Disabled until TVC sets video_mode != 0
 
-    // 7. Initialize Hardware Reset Program on PIO0 SM 1
-    uint reset_offset = pio_add_program(pio0, &reset_rp2350_program);
-    reset_rp2350_program_init(pio0, 1, reset_offset, PIN_RESET);
-    pio_sm_set_pins(pio0, 1, PIN_RESET);
-    pio_set_irq0_source_enabled(pio0, pis_interrupt0, true);
-    irq_set_exclusive_handler(PIO0_IRQ_0, reset_handler);
-    irq_set_enabled(PIO0_IRQ_0, true);
-    pio_sm_set_enabled(pio0, 1, true);
-
-    // 8. Initialize DMA Channel 0 for Scanline Output
+    // 7. Initialize DMA Channel 0 for Scanline Output
     dma_channel_config dma_cfg = dma_channel_get_default_config(0);
     channel_config_set_read_increment(&dma_cfg, true);
     channel_config_set_write_increment(&dma_cfg, false);
@@ -350,76 +374,44 @@ int main(void) {
     channel_config_set_transfer_data_size(&dma_cfg, DMA_SIZE_32);
     dma_channel_configure(0, &dma_cfg, &pio0->txf[0], NULL, 64, false);
 
-    // 9. Launch Spectrum Engine on Core 1
-    multicore_launch_core1(core1_entry);
+    // 8. Initialize Spectrum Emulator with back-buffer
+    spectrum_init(&spectrum, tvc_overlay_fb[fb_render_idx]);
+    emu_running = false;
 
-    // Wait until TVC reset is released on boot
-    while (gpio_get(PIN_RESET) == 0) { tight_loop_contents(); }
-    last_reset_time = get_absolute_time();
+    // 9. Launch Video Engine on Core 1
+    multicore_launch_core1(core1_video_entry);
 
-    // 10. Main Overlay Video Loop on Core 0
-    bool overlay_active = false;
+    // Allow TVC lines to settle on boot
+    for (int i = 0; i < 50; i++) {
+        if (gpio_get(PIN_RESET) != 0) break;
+        sleep_ms(1);
+    }
 
+    // 10. Core 0 Main Loop: Spectrum Emulation Engine
     while (1) {
-        while (gpio_get(PIN_RESET) == 0) { tight_loop_contents(); }
-
-        if (video_mode == 0) {
-            // Mode 0: TVC native display active, overlay disabled
-            if (overlay_active) {
-                pio_sm_set_enabled(pio0, 0, false);
-                pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
-                gpio_put(PIN_EXTC, 1);
-                overlay_active = false;
+        if (emu_running) {
+            // Wait for 50 Hz VSYNC trigger from Core 1
+            while (!core0_vsync_trigger && emu_running) {
+                tight_loop_contents();
             }
+            core0_vsync_trigger = false;
+
+            // Update TVC keyboard matrix from shared memory (non-blocking!)
+            for (int r = 0; r < 10; r++) {
+                spectrum_update_tvc_keyboard(&spectrum, (uint8_t)r, tvc_kbd_matrix[r]);
+            }
+
+            // Step 1 full Spectrum frame (69,888 cycles @ 3.5 MHz) into back-buffer
+            spectrum_step_frame(&spectrum);
+
+            // Double buffer flip: atomic swap of front and back buffers
+            uint8_t cur_render = fb_render_idx;
+            fb_render_idx = fb_display_idx;
+            fb_display_idx = cur_render;
+            spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
+        } else {
             sleep_ms(1);
-            continue;
         }
-
-        if (!overlay_active) {
-            prepare_for_start_gfx_pio();
-            overlay_active = true;
-        }
-
-        // 1. Wait for TVC VSYNC pulse trailing edge (start of vertical retrace)
-        while ((sio_hw->gpio_in & (1u << PIN_VSYNC)) != 0) { tight_loop_contents(); }
-        while ((sio_hw->gpio_in & (1u << PIN_VSYNC)) == 0) { tight_loop_contents(); }
-
-        // Trigger Core 1 for exactly 1 Spectrum frame
-        core1_vsync_trigger = true;
-
-        // 2. Line 0: Pre-render and arm DMA BEFORE active BORDER begins
-        const uint8_t *src0 = &tvc_overlay_fb[0];
-        uint16_t *dst0 = (uint16_t *)line_buffer[0];
-        for (int i = 0; i < 128; i++) {
-            dst0[i] = nibble_table[src0[i]];
-        }
-        transfer_line_dma(line_buffer[0]);
-
-        // Wait for line 0 active border to begin (BORDER goes HIGH)
-        while ((sio_hw->gpio_in & (1u << PIN_BORDER)) == 0) { tight_loop_contents(); }
-
-        // 3. Lines 1 to 239: Pipelined rendering
-        for (int y = 1; y < 240; y++) {
-            int buf_idx = y & 1;
-            const uint8_t *src = &tvc_overlay_fb[y * 128];
-            uint16_t *dst = (uint16_t *)line_buffer[buf_idx];
-
-            for (int i = 0; i < 128; i++) {
-                dst[i] = nibble_table[src[i]];
-            }
-
-            // Arm DMA with line y while line y-1 is currently displaying on TV
-            transfer_line_dma(line_buffer[buf_idx]);
-
-            // Wait for line y-1 active border to finish (right edge)
-            while ((sio_hw->gpio_in & (1u << PIN_BORDER)) != 0) { tight_loop_contents(); }
-
-            // Wait for line y active border to begin (left edge)
-            while ((sio_hw->gpio_in & (1u << PIN_BORDER)) == 0) { tight_loop_contents(); }
-        }
-
-        // Wait for last line to finish active display
-        while ((sio_hw->gpio_in & (1u << PIN_BORDER)) != 0) { tight_loop_contents(); }
     }
 
     return 0;

@@ -418,7 +418,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================================\r\n"
-	db "   TVC256k++ MULTI-EMULATOR  v0.1.5\r\n"
+	db "   TVC256k++ MULTI-EMULATOR  v0.1.6\r\n"
 	db " ========================================\r\n\r\n"
 	db "  [1] Sinclair ZX Spectrum 48K\r\n"
 	db "  [2] Return to TVC BASIC\r\n\r\n"
