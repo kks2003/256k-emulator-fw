@@ -7,6 +7,7 @@
 #include "hardware/pio.h"
 #include "hardware/dma.h"
 #include "hardware/irq.h"
+#include "hardware/watchdog.h"
 #include "hardware/structs/sio.h"
 
 #include "version.h"
@@ -76,6 +77,27 @@ static volatile uint8_t register_kbd_row = 0;
 static volatile bool core1_vsync_trigger = false;
 
 static uint gfx_offset;
+static absolute_time_t last_reset_time;
+
+// -----------------------------------------------------------------------------
+// HARDWARE TVC RESET HANDLER (PIO0_IRQ_0)
+// -----------------------------------------------------------------------------
+static void reset_handler(void) {
+    uint64_t diff = absolute_time_diff_us(last_reset_time, get_absolute_time());
+    if (diff > 1000000) { // More than 1s since last reset
+        last_reset_time = get_absolute_time();
+        video_mode = 0;
+        emu_running = false;
+        pio_sm_set_enabled(pio0, 0, false);
+        pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
+        gpio_put(PIN_EXTC, 1);
+        spectrum_reset(&spectrum);
+    } else {
+        // Double-tap reset within 1 second -> hardware reboot MCU
+        watchdog_reboot(0, 0, 0);
+    }
+    pio_interrupt_clear(pio0, 0);
+}
 
 // -----------------------------------------------------------------------------
 // BUS ACCESS HELPERS
@@ -311,7 +333,16 @@ int main(void) {
     pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC); // EXTC = 1 (transparent)
     pio_sm_set_enabled(pio0, 0, false); // Disabled until TVC sets video_mode != 0
 
-    // 7. Initialize DMA Channel 0 for Scanline Output
+    // 7. Initialize Hardware Reset Program on PIO0 SM 1
+    uint reset_offset = pio_add_program(pio0, &reset_rp2350_program);
+    reset_rp2350_program_init(pio0, 1, reset_offset, PIN_RESET);
+    pio_sm_set_pins(pio0, 1, PIN_RESET);
+    pio_set_irq0_source_enabled(pio0, pis_interrupt0, true);
+    irq_set_exclusive_handler(PIO0_IRQ_0, reset_handler);
+    irq_set_enabled(PIO0_IRQ_0, true);
+    pio_sm_set_enabled(pio0, 1, true);
+
+    // 8. Initialize DMA Channel 0 for Scanline Output
     dma_channel_config dma_cfg = dma_channel_get_default_config(0);
     channel_config_set_read_increment(&dma_cfg, true);
     channel_config_set_write_increment(&dma_cfg, false);
@@ -319,13 +350,19 @@ int main(void) {
     channel_config_set_transfer_data_size(&dma_cfg, DMA_SIZE_32);
     dma_channel_configure(0, &dma_cfg, &pio0->txf[0], NULL, 64, false);
 
-    // 8. Launch Spectrum Engine on Core 1
+    // 9. Launch Spectrum Engine on Core 1
     multicore_launch_core1(core1_entry);
 
-    // 9. Main Overlay Video Loop on Core 0
+    // Wait until TVC reset is released on boot
+    while (gpio_get(PIN_RESET) == 0) { tight_loop_contents(); }
+    last_reset_time = get_absolute_time();
+
+    // 10. Main Overlay Video Loop on Core 0
     bool overlay_active = false;
 
     while (1) {
+        while (gpio_get(PIN_RESET) == 0) { tight_loop_contents(); }
+
         if (video_mode == 0) {
             // Mode 0: TVC native display active, overlay disabled
             if (overlay_active) {

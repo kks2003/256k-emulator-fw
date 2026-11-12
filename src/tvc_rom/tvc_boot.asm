@@ -238,23 +238,9 @@ ext_code:
 	ret
 
 ; ------------------------------------------------------------------------------
-; BILLENTYŰZET PUFFER ÜRÍTÉSE (RST 30h / $93, $91)
-; ------------------------------------------------------------------------------
-flush_keyboard:
-	rst $30
-	db $93                     ; Puffer tele / van billentyu? (C = $FF ha van)
-	inc a                      ; Ha A=$FF -> 0 (z flag)
-	ret z                      ; Nincs billentyu a pufferben
-	rst $30
-	db $91                     ; Kiolvassuk es eldobjuk
-	jr flush_keyboard
-
-; ------------------------------------------------------------------------------
 ; TVC SZÖVEGES MENÜ
 ; ------------------------------------------------------------------------------
 show_menu:
-	ei                         ; Biztositjuk a megszakitasokat az OS-nek
-	call flush_keyboard        ; Kiuritjuk a jatek kozben nyomott gombokat (pl. ESC)
 	ld hl, msg_menu
 	call print_cstring
 
@@ -358,7 +344,16 @@ bridge_loop:
 	bit 6, a                   ; ALT lenyomva?
 	jr z, .no_exit
 
-	; ALT+ESC lenyomva -> Kilepes az emulatorbol vissza a menube!
+	; ALT+ESC lenyomva -> Varjuk meg, amig felengedik az ESC-et!
+.wait_esc_up:
+	ld a, (slot_mem_bits)
+	out ($03), a
+	in a, ($58)
+	cpl
+	bit 0, a
+	jr nz, .wait_esc_up
+
+	; Kilepes az emulatorbol vissza a menube!
 	; 1. Overlay kikapcsolasa (Mode 0)
 	ld a, (card_base_port)
 	ld c, a
@@ -423,7 +418,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================================\r\n"
-	db "   TVC256k++ MULTI-EMULATOR  v0.1.4\r\n"
+	db "   TVC256k++ MULTI-EMULATOR  v0.1.5\r\n"
 	db " ========================================\r\n\r\n"
 	db "  [1] Sinclair ZX Spectrum 48K\r\n"
 	db "  [2] Return to TVC BASIC\r\n\r\n"
