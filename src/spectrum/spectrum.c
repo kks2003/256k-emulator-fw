@@ -123,11 +123,6 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
     memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
     spec->kempston_joy = 0;
 
-    uint8_t r0 = spec->tvc_rows[0];
-    uint8_t r1 = spec->tvc_rows[1];
-    uint8_t r2 = spec->tvc_rows[2];
-    uint8_t r3 = spec->tvc_rows[3];
-    uint8_t r4 = spec->tvc_rows[4];
     uint8_t r5 = spec->tvc_rows[5];
     uint8_t r6 = spec->tvc_rows[6];
     uint8_t r7 = spec->tvc_rows[7];
@@ -150,8 +145,8 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
         spec->ins_key_latched = false;
     }
 
-    // LOCK (Row 7, Bit 4): Open / Close USB Commander (edge triggered)
-    if (r7 & 0x10) {
+    // LOCK (Row 6, Bit 5): Open / Close USB Commander (edge triggered)
+    if (r6 & 0x20) {
         if (!spec->lock_key_latched) {
             spec->lock_key_latched = true;
             commander_toggle();
@@ -173,13 +168,6 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
         spec_press_key(spec, 0, 0); // Caps Shift
         spec_press_key(spec, 4, 0); // 0
     }
-
-    // TVC RETURN / ENTER (Row 5, Bit 4) -> ENTER
-    if (r5 & 0x10) spec_press_key(spec, 6, 0); // Enter
-
-    // TVC SPACE (Row 7, Bit 5) -> SPACE
-    // (Note: BREAK on Spectrum is SHIFT + SPACE, which works naturally when pressing TVC SHIFT + SPACE!)
-    if (r7 & 0x20) spec_press_key(spec, 7, 0); // Space
 
     // TVC Built-in Joystick (Row 8) -> Kempston Joystick + Sinclair 5,6,7,8,0
     if (r8 & 0x02) { // UP (Bit 1) -> Kempston UP / Sinclair 7
@@ -204,50 +192,43 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
         spec_press_key(spec, 4, 0); // 0
     }
 
-    // Numbers (0..9)
-    if (r0 & 0x40) spec_press_key(spec, 3, 0); // 1 (Row 0, Bit 6)
-    if (r0 & 0x04) spec_press_key(spec, 3, 1); // 2 (Row 0, Bit 2)
-    if (r0 & 0x02) spec_press_key(spec, 3, 2); // 3 (Row 0, Bit 1)
-    if (r0 & 0x80) spec_press_key(spec, 3, 3); // 4 (Row 0, Bit 7)
-    if (r0 & 0x01) spec_press_key(spec, 3, 4); // 5 (Row 0, Bit 0)
-    if (r0 & 0x10) spec_press_key(spec, 4, 4); // 6 (Row 0, Bit 4)
-    if (r1 & 0x80) spec_press_key(spec, 4, 3); // 7 (Row 1, Bit 7)
-    if (r1 & 0x01) spec_press_key(spec, 4, 2); // 8 (Row 1, Bit 0)
-    if (r0 & 0x20) spec_press_key(spec, 4, 1); // 9 (Row 0, Bit 5)
-    if (r0 & 0x08) spec_press_key(spec, 4, 0); // 0 (Row 0, Bit 3)
+    // Character keys: TVC matrix position -> Spectrum half-row / bit.
+    // TVC matrix (row selected by port $03, read on port $58), from the TVC
+    // OS documentation and MAME's tvc.cpp (QWERTZ: Z is on the top row,
+    // Y on the bottom row - keys are mapped by their label):
+    //   0: 4 1 I 6 0 2 3 5     1: 7 O O * U 9 8 ^     2: R Q @ Z ; W E T
+    //   3: U P U [ O O I ]     4: F A < H \ S D G     5: J E U RET A L K DEL
+    //   6: V Y LOCK N SHIFT X C B                     7: M = SPC CTRL ESC . , ALT
+    //   (b7 ... b0; accented letters shown without accents)
+    // Spectrum half-rows (kbd_rows index = address line A8+n):
+    //   0: CS Z X C V   1: A S D F G   2: Q W E R T   3: 1 2 3 4 5
+    //   4: 0 9 8 7 6    5: P O I U Y   6: ENT L K J H 7: SPC SS M N B
+    static const struct { uint8_t tvc_row, tvc_mask, spec_row, spec_bit; } keymap[] = {
+        // Digits
+        {0, 0x40, 3, 0}, {0, 0x04, 3, 1}, {0, 0x02, 3, 2}, {0, 0x80, 3, 3}, {0, 0x01, 3, 4}, // 1 2 3 4 5
+        {0, 0x08, 4, 0}, {1, 0x04, 4, 1}, {1, 0x02, 4, 2}, {1, 0x80, 4, 3}, {0, 0x10, 4, 4}, // 0 9 8 7 6
+        // Q W E R T
+        {2, 0x40, 2, 0}, {2, 0x04, 2, 1}, {2, 0x02, 2, 2}, {2, 0x80, 2, 3}, {2, 0x01, 2, 4},
+        // A S D F G
+        {4, 0x40, 1, 0}, {4, 0x04, 1, 1}, {4, 0x02, 1, 2}, {4, 0x80, 1, 3}, {4, 0x01, 1, 4},
+        // Z X C V
+        {2, 0x10, 0, 1}, {6, 0x04, 0, 2}, {6, 0x02, 0, 3}, {6, 0x80, 0, 4},
+        // P O I U Y
+        {3, 0x40, 5, 0}, {3, 0x04, 5, 1}, {3, 0x02, 5, 2}, {3, 0x80, 5, 3}, {6, 0x40, 5, 4},
+        // ENTER L K J H
+        {5, 0x10, 6, 0}, {5, 0x04, 6, 1}, {5, 0x02, 6, 2}, {5, 0x80, 6, 3}, {4, 0x10, 6, 4},
+        // SPACE M N B
+        {7, 0x20, 7, 0}, {7, 0x80, 7, 2}, {6, 0x10, 7, 3}, {6, 0x01, 7, 4},
+    };
+    for (size_t k = 0; k < sizeof(keymap) / sizeof(keymap[0]); k++) {
+        if (spec->tvc_rows[keymap[k].tvc_row] & keymap[k].tvc_mask) {
+            spec_press_key(spec, keymap[k].spec_row, keymap[k].spec_bit);
+        }
+    }
 
-    // Letters (A-Z)
-    if (r2 & 0x40) spec_press_key(spec, 1, 0); // A (Row 2, Bit 6)
-    if (r2 & 0x04) spec_press_key(spec, 1, 1); // S (Row 2, Bit 2)
-    if (r2 & 0x02) spec_press_key(spec, 1, 2); // D (Row 2, Bit 1)
-    if (r2 & 0x80) spec_press_key(spec, 1, 3); // F (Row 2, Bit 7)
-    if (r2 & 0x01) spec_press_key(spec, 1, 4); // G (Row 2, Bit 0)
-
-    if (r1 & 0x40) spec_press_key(spec, 2, 0); // Q (Row 1, Bit 6)
-    if (r1 & 0x04) spec_press_key(spec, 2, 1); // W (Row 1, Bit 2)
-    if (r1 & 0x02) spec_press_key(spec, 2, 2); // E (Row 1, Bit 1)
-    if (r1 & 0x08) spec_press_key(spec, 2, 3); // R (Row 1, Bit 3)
-    if (r1 & 0x10) spec_press_key(spec, 2, 4); // T (Row 1, Bit 4)
-
-    if (r3 & 0x40) spec_press_key(spec, 0, 1); // Z (Row 3, Bit 6)
-    if (r3 & 0x04) spec_press_key(spec, 0, 2); // X (Row 3, Bit 2)
-    if (r3 & 0x02) spec_press_key(spec, 0, 3); // C (Row 3, Bit 1)
-    if (r3 & 0x80) spec_press_key(spec, 0, 4); // V (Row 3, Bit 7)
-
-    if (r3 & 0x01) spec_press_key(spec, 7, 4); // B (Row 3, Bit 0)
-    if (r3 & 0x10) spec_press_key(spec, 7, 3); // N (Row 3, Bit 4)
-    if (r7 & 0x80) spec_press_key(spec, 7, 2); // M (Row 7, Bit 7)
-
-    if (r2 & 0x10) spec_press_key(spec, 5, 4); // H (Row 2, Bit 4)
-    if (r2 & 0x20) spec_press_key(spec, 5, 3); // J (Row 2, Bit 5)
-    if (r2 & 0x08) spec_press_key(spec, 5, 2); // K (Row 2, Bit 3)
-    if (r3 & 0x20) spec_press_key(spec, 5, 1); // L (Row 3, Bit 5)
-
-    if (r1 & 0x20) spec_press_key(spec, 5, 0); // Y (Row 1, Bit 5)
-    if (r4 & 0x01) spec_press_key(spec, 6, 4); // U (Row 4, Bit 0)
-    if (r4 & 0x80) spec_press_key(spec, 6, 3); // I (Row 4, Bit 7)
-    if (r4 & 0x02) spec_press_key(spec, 6, 2); // O (Row 4, Bit 1)
-    if (r4 & 0x04) spec_press_key(spec, 6, 1); // P (Row 4, Bit 2)
+    // TVC ',' and '.' -> Spectrum SYMBOL SHIFT + N / M
+    if (r7 & 0x02) { spec_press_key(spec, 7, 1); spec_press_key(spec, 7, 3); }
+    if (r7 & 0x04) { spec_press_key(spec, 7, 1); spec_press_key(spec, 7, 2); }
 }
 
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size) {

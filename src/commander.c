@@ -242,11 +242,12 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
     }
 
     uint8_t r5 = tvc_matrix[5];
+    uint8_t r6 = tvc_matrix[6];
     uint8_t r7 = tvc_matrix[7];
     uint8_t r8 = tvc_matrix[8];
 
-    // TVC LOCK: Row 7, Bit 4 -> Exit commander
-    if (r7 & 0x10) {
+    // TVC LOCK: Row 6, Bit 5 -> Exit commander
+    if (r6 & 0x20) {
         if (!lock_latched) {
             lock_latched = true;
             commander_close();
@@ -272,8 +273,8 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         return;
     }
 
-    // UP: TVC Cursor/Joystick Up (Row 8, Bit 1) or '7' (Row 1, Bit 7) or 'W' (Row 1, Bit 2)
-    if ((r8 & 0x02) || (tvc_matrix[1] & 0x80) || (tvc_matrix[1] & 0x04)) {
+    // UP: TVC Cursor/Joystick Up (Row 8, Bit 1) or '7' (Row 1, Bit 7) or 'W' (Row 2, Bit 2)
+    if ((r8 & 0x02) || (tvc_matrix[1] & 0x80) || (tvc_matrix[2] & 0x04)) {
         if (selected_idx > 0) {
             selected_idx--;
             if (selected_idx < scroll_offset) {
@@ -283,8 +284,8 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         }
     }
 
-    // DOWN: TVC Cursor/Joystick Down (Row 8, Bit 2) or '6' (Row 0, Bit 4) or 'S' (Row 2, Bit 2)
-    if ((r8 & 0x04) || (tvc_matrix[0] & 0x10) || (tvc_matrix[2] & 0x04)) {
+    // DOWN: TVC Cursor/Joystick Down (Row 8, Bit 2) or '6' (Row 0, Bit 4) or 'S' (Row 4, Bit 2)
+    if ((r8 & 0x04) || (tvc_matrix[0] & 0x10) || (tvc_matrix[4] & 0x04)) {
         if (selected_idx + 1 < file_count) {
             selected_idx++;
             if (selected_idx >= scroll_offset + VISIBLE_FILES) {
