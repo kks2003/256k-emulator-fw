@@ -32,8 +32,7 @@ void_ret:
 REG_SYS_COMMAND             equ $00
 REG_SCREEN_VIDEOMODE        equ $A0
 REG_EMU_COMMAND             equ $D0     ; 0: Stop, 1: Run ZX Spectrum, 2: Reset
-REG_EMU_KBD_ROW             equ $D1     ; TVC matrix sor index (0..9)
-REG_EMU_KBD_DATA            equ $D2     ; TVC matrix sor adat
+REG_EMU_KBD_BASE            equ $E0     ; $E0..$E9: TVC matrix sorok (0..9) közvetlen regiszterei
 
 PORT02_SHADOW               equ $0003
 PORT03_SHADOW               equ $0B11
@@ -306,21 +305,15 @@ bridge_loop:
 	cpl                        ; Invertaljuk: 1 = lenyomva
 	ld d, a                    ; D-ben taroljuk az aktualis sort
 
-	; Adjuk at az RP2350-nek
+	; Adjuk at az RP2350-nek közvetlen regisztercimmel ($E0 + e)
 	ld a, (card_base_port)
 	ld c, a
-	ld a, REG_EMU_KBD_ROW
-	out (c), a
-	inc c
-	ld a, e
-	out (c), a
-	dec c
-
-	ld a, REG_EMU_KBD_DATA
-	out (c), a
+	ld a, REG_EMU_KBD_BASE
+	add a, e                   ; A = $E0..$E9
+	out (c), a                 ; Port 0: regiszter cím = $E0 + e
 	inc c
 	ld a, d
-	out (c), a
+	out (c), a                 ; Port 1: sor adatai
 	dec c
 
 	inc e
@@ -411,15 +404,15 @@ print_cstring:
 ; ------------------------------------------------------------------------------
 msg_menu:
 	db 12                       ; CLS kód TVC-n
-	db "\r\n ========================================\r\n"
-	db "   TVC256k++ MULTI-EMULATOR  v0.1.7\r\n"
-	db " ========================================\r\n\r\n"
-	db "  [1] Sinclair ZX Spectrum 48K\r\n"
-	db "  [2] Return to TVC BASIC\r\n\r\n"
-	db "  Valassz egy szamot (1-2): ", 0
+	db "\r\n  ------------------------------\r\n"
+	db "   TVC256k++ MULTI-EMU v0.1.8\r\n"
+	db "  ------------------------------\r\n\r\n"
+	db "   [1] Sinclair ZX Spectrum 48K\r\n"
+	db "   [2] Return to TVC BASIC\r\n\r\n"
+	db "   Valassz (1-2): ", 0
 
 msg_exit:
-	db "\r\n\r\n  Visszateres a TVC BASIC-be...\r\n\r\n", 0
+	db "\r\n\r\n  Visszateres a BASIC-be...\r\n\r\n", 0
 
 	; A ROM 8 KB-os ($C000-$DFFF), kipotoljuk a hatralevo reszt $FF-fel
 	ds ($C000 + $2000 - $), $FF

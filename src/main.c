@@ -47,8 +47,7 @@
 #define REG_SYS_COMMAND       0x00
 #define REG_SCREEN_VIDEOMODE  0xA0
 #define REG_EMU_COMMAND       0xD0
-#define REG_EMU_KBD_ROW       0xD1
-#define REG_EMU_KBD_DATA      0xD2
+#define REG_EMU_KBD_BASE      0xE0 // 0xE0..0xE9: Direct 10 keyboard matrix rows (Row 0..9)
 
 // -----------------------------------------------------------------------------
 // GLOBAL STATE & BUFFERS
@@ -179,10 +178,8 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                     } else if (data == 2) {
                         spectrum_reset(&spectrum);
                     }
-                } else if (register_select == REG_EMU_KBD_ROW) {
-                    register_kbd_row = data & 0x0F;
-                } else if (register_select == REG_EMU_KBD_DATA) {
-                    tvc_kbd_matrix[register_kbd_row] = data;
+                } else if (register_select >= REG_EMU_KBD_BASE && register_select < (REG_EMU_KBD_BASE + 10)) {
+                    tvc_kbd_matrix[register_select - REG_EMU_KBD_BASE] = data;
                 }
             }
             gpio_acknowledge_irq(PIN_SLOTn, GPIO_IRQ_EDGE_FALL);

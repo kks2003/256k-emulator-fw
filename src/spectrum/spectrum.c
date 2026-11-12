@@ -105,28 +105,25 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
     uint8_t r7 = spec->tvc_rows[7];
     uint8_t r8 = spec->tvc_rows[8];
 
-    // INS (Row 8, Bit 0): Quick load embedded Pooyan snapshot (edge triggered)
+    // INS (Row 8, Bit 0): Quick load embedded snapshot (edge triggered)
     if (r8 & 0x01) {
         if (!spec->ins_key_latched) {
             spec->ins_key_latched = true;
             spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
+            memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
+            memset(spec->tvc_rows, 0, sizeof(spec->tvc_rows));
+            return;
         }
     } else {
         spec->ins_key_latched = false;
     }
 
     // Modifiers
-    // TVC SHIFT: Row 6, Bit 3
+    // TVC SHIFT: Row 6, Bit 3 -> Spectrum CAPS SHIFT
     if (r6 & 0x08) spec_press_key(spec, 0, 0); // Caps Shift
 
-    // TVC CTRL: Row 7, Bit 4 | ALT: Row 7, Bit 0
+    // TVC CTRL: Row 7, Bit 4 | ALT: Row 7, Bit 0 -> Spectrum SYMBOL SHIFT
     if ((r7 & 0x10) || (r7 & 0x01)) spec_press_key(spec, 7, 1); // Symbol Shift
-
-    // TVC ESC (Row 7, Bit 3) -> BREAK (Caps Shift + Space)
-    if (r7 & 0x08) {
-        spec_press_key(spec, 0, 0); // Caps Shift
-        spec_press_key(spec, 7, 0); // Space
-    }
 
     // TVC DEL (Row 5, Bit 0) -> DELETE (Caps Shift + 0)
     if (r5 & 0x01) {
@@ -138,28 +135,30 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row
     if (r5 & 0x10) spec_press_key(spec, 6, 0); // Enter
 
     // TVC SPACE (Row 7, Bit 5) -> SPACE
+    // (Note: BREAK on Spectrum is SHIFT + SPACE, which works naturally when pressing TVC SHIFT + SPACE!)
     if (r7 & 0x20) spec_press_key(spec, 7, 0); // Space
 
-    // TVC Built-in Joystick (Row 8) -> Kempston Joystick + Cursor Keys
-    if (r8 & 0x02) { // UP (Bit 1) -> Kempston UP / Cursor 7
+    // TVC Built-in Joystick (Row 8) -> Kempston Joystick + Sinclair 5,6,7,8,0
+    if (r8 & 0x02) { // UP (Bit 1) -> Kempston UP / Sinclair 7
         spec->kempston_joy |= 0x08;
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 3); // 7
+        spec_press_key(spec, 4, 3); // 7
     }
-    if (r8 & 0x04) { // DOWN (Bit 2) -> Kempston DOWN / Cursor 6
+    if (r8 & 0x04) { // DOWN (Bit 2) -> Kempston DOWN / Sinclair 6
         spec->kempston_joy |= 0x04;
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 4); // 6
+        spec_press_key(spec, 4, 4); // 6
     }
-    if (r8 & 0x40) { // LEFT (Bit 6) -> Kempston LEFT / Cursor 5
+    if (r8 & 0x40) { // LEFT (Bit 6) -> Kempston LEFT / Sinclair 5
         spec->kempston_joy |= 0x02;
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 3, 4); // 5
+        spec_press_key(spec, 3, 4); // 5
     }
-    if (r8 & 0x20) { // RIGHT (Bit 5) -> Kempston RIGHT / Cursor 8
+    if (r8 & 0x20) { // RIGHT (Bit 5) -> Kempston RIGHT / Sinclair 8
         spec->kempston_joy |= 0x01;
-        spec_press_key(spec, 0, 0); spec_press_key(spec, 4, 2); // 8
+        spec_press_key(spec, 4, 2); // 8
     }
-    if (r8 & 0x08) { // FIRE (Bit 3) -> Kempston FIRE / Space
+    if (r8 & 0x08) { // FIRE (Bit 3) -> Kempston FIRE / Space / Sinclair 0
         spec->kempston_joy |= 0x10;
         spec_press_key(spec, 7, 0); // Space
+        spec_press_key(spec, 4, 0); // 0
     }
 
     // Numbers (0..9)
