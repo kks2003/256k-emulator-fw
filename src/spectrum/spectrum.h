@@ -10,6 +10,9 @@
 extern "C" {
 #endif
 
+#define CYCLES_PER_FRAME        69888 // 3.5 MHz / 50 Hz
+#define AUDIO_SAMPLES_PER_FRAME 882   // 44.1 kHz / 50 Hz
+
 typedef struct spectrum_s {
     // 64 KB memory at offset 0 (0x0000-0x3FFF: ROM, 0x4000-0xFFFF: RAM)
     uint8_t memory[65536];
@@ -20,6 +23,10 @@ typedef struct spectrum_s {
     uint8_t border_color;
     uint8_t beeper_out;
     uint8_t ear_in;
+
+    // Audio sample rendering state (44.1 kHz, 882 samples/frame)
+    int last_beeper_cycle;
+    uint32_t *audio_render_buf;
 
     // Spectrum keyboard half-row states (bits 0..4: 0 = pressed, 1 = released)
     uint8_t kbd_rows[8];
@@ -43,11 +50,16 @@ void spectrum_init(spectrum_t *spec, uint8_t *framebuffer);
 void spectrum_reset(spectrum_t *spec);
 void spectrum_step_frame(spectrum_t *spec);
 
+uint8_t spec_in_byte(spectrum_t *spec, uint16_t port);
+void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val, int cycles);
+
 // Update keyboard state from TVC matrix (10 rows)
 void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix);
 
-// Load .SNA snapshot (48K)
+// Load snapshots
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size);
+void spectrum_load_dizzy(spectrum_t *spec);
+void spectrum_load_diag(spectrum_t *spec);
 
 #ifdef __cplusplus
 }

@@ -8,6 +8,7 @@
 #include "hardware/dma.h"
 #include "hardware/irq.h"
 #include "hardware/structs/sio.h"
+#include "hardware/pwm.h"
 
 #include "version.h"
 #include "spectrum/spectrum.h"
@@ -42,6 +43,19 @@
 #define PIN_EC1         43
 #define PIN_EC0         44
 #define PIN_EXTC        45
+#define PIN_SOUND_LO    46
+#define PIN_SOUND_HI    47
+
+// Audio DMA & PWM Subsystem (44.1 kHz, 16-bit stereo PWM DAC)
+#define AUDIO_SAMPLE_RATE       44100
+#define AUDIO_SAMPLES_PER_FRAME 882 // 44100 / 50
+#define AUDIO_DMA_CHAN          1
+#define AUDIO_TIMER_NUM         0
+
+static uint32_t audio_buffers[2][AUDIO_SAMPLES_PER_FRAME] __attribute__((aligned(4)));
+static volatile uint8_t audio_play_buf_idx = 0;
+static volatile uint8_t audio_render_buf_idx = 1;
+static uint audio_pwm_slice;
 
 // Register definitions
 #define REG_SYS_COMMAND       0x00
@@ -110,6 +124,9 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
         gpio_acknowledge_irq(PIN_RESET, GPIO_IRQ_EDGE_FALL);
         video_mode = 0;
         emu_running = false;
+        if (dma_channel_is_busy(AUDIO_DMA_CHAN)) dma_channel_abort(AUDIO_DMA_CHAN);
+        pwm_set_gpio_level(PIN_SOUND_LO, 128);
+        pwm_set_gpio_level(PIN_SOUND_HI, 128);
         pio_sm_set_enabled(pio0, 0, false);
         pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
         gpio_put(PIN_EXTC, 1);
@@ -172,11 +189,21 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                     video_mode = data;
                 } else if (register_select == REG_EMU_COMMAND) {
                     if (data == 1) {
+                        spectrum_reset(&spectrum);
+                        emu_running = true;
+                    } else if (data == 2) {
+                        spectrum_reset(&spectrum);
+                        spectrum_load_dizzy(&spectrum);
+                        emu_running = true;
+                    } else if (data == 3) {
+                        spectrum_reset(&spectrum);
+                        spectrum_load_diag(&spectrum);
                         emu_running = true;
                     } else if (data == 0) {
                         emu_running = false;
-                    } else if (data == 2) {
-                        spectrum_reset(&spectrum);
+                        if (dma_channel_is_busy(AUDIO_DMA_CHAN)) dma_channel_abort(AUDIO_DMA_CHAN);
+                        pwm_set_gpio_level(PIN_SOUND_LO, 128);
+                        pwm_set_gpio_level(PIN_SOUND_HI, 128);
                     }
                 } else if (register_select >= REG_EMU_KBD_BASE && register_select < (REG_EMU_KBD_BASE + 10)) {
                     tvc_kbd_matrix[register_select - REG_EMU_KBD_BASE] = data;
@@ -186,6 +213,46 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
             gpio_xor_mask(1u << PIN_LED); // Activity blink
         }
     }
+}
+
+static void init_sound_hardware(void) {
+    audio_pwm_slice = pwm_gpio_to_slice_num(PIN_SOUND_LO);
+    gpio_set_function(PIN_SOUND_LO, GPIO_FUNC_PWM);
+    gpio_set_function(PIN_SOUND_HI, GPIO_FUNC_PWM);
+
+    pwm_config cfg = pwm_get_default_config();
+    pwm_config_set_wrap(&cfg, 255);
+    pwm_config_set_clkdiv(&cfg, 1.0f);
+    pwm_init(audio_pwm_slice, &cfg, true);
+
+    pwm_set_gpio_level(PIN_SOUND_LO, 128);
+    pwm_set_gpio_level(PIN_SOUND_HI, 128);
+
+    uint32_t silent_sample = (128 << 16) | 128;
+    for (int i = 0; i < AUDIO_SAMPLES_PER_FRAME; i++) {
+        audio_buffers[0][i] = silent_sample;
+        audio_buffers[1][i] = silent_sample;
+    }
+
+    // Configure DMA Timer 0 for 44,100 Hz at sys_clock 336 MHz
+    // 336,000,000 / 44,100 = 7619 cycles
+    dma_timer_set_fraction(AUDIO_TIMER_NUM, 1, 7619);
+
+    // Configure DMA Channel 1 for Audio output to PWM CC register
+    dma_channel_config audio_cfg = dma_channel_get_default_config(AUDIO_DMA_CHAN);
+    channel_config_set_read_increment(&audio_cfg, true);
+    channel_config_set_write_increment(&audio_cfg, false);
+    channel_config_set_dreq(&audio_cfg, dma_get_timer_dreq(AUDIO_TIMER_NUM));
+    channel_config_set_transfer_data_size(&audio_cfg, DMA_SIZE_32);
+
+    dma_channel_configure(
+        AUDIO_DMA_CHAN,
+        &audio_cfg,
+        &pwm_hw->slice[audio_pwm_slice].cc,
+        audio_buffers[0],
+        AUDIO_SAMPLES_PER_FRAME,
+        false
+    );
 }
 
 // -----------------------------------------------------------------------------
@@ -371,8 +438,12 @@ int main(void) {
     channel_config_set_transfer_data_size(&dma_cfg, DMA_SIZE_32);
     dma_channel_configure(0, &dma_cfg, &pio0->txf[0], NULL, 64, false);
 
+    // Initialize Audio Subsystem (GPIO 46/47, PWM, DMA Channel 1)
+    init_sound_hardware();
+
     // 8. Initialize Spectrum Emulator with back-buffer
     spectrum_init(&spectrum, tvc_overlay_fb[fb_render_idx]);
+    spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
     emu_running = false;
 
     // 9. Launch Video Engine on Core 1
@@ -393,6 +464,20 @@ int main(void) {
             }
             core0_vsync_trigger = false;
 
+            // Start playing audio buffer prepared during previous frame via DMA
+            if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
+                dma_channel_abort(AUDIO_DMA_CHAN);
+            }
+            dma_channel_set_read_addr(AUDIO_DMA_CHAN, audio_buffers[audio_play_buf_idx], true);
+
+            // Swap audio buffers
+            uint8_t cur_audio_render = audio_render_buf_idx;
+            audio_render_buf_idx = audio_play_buf_idx;
+            audio_play_buf_idx = cur_audio_render;
+
+            // Point emulator audio rendering to current back-buffer
+            spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
+
             // Update TVC keyboard matrix from shared memory (non-blocking!)
             spectrum_update_tvc_keyboard(&spectrum, (const uint8_t *)tvc_kbd_matrix);
 
@@ -405,6 +490,9 @@ int main(void) {
             fb_display_idx = cur_render;
             spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
         } else {
+            if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
+                dma_channel_abort(AUDIO_DMA_CHAN);
+            }
             sleep_ms(1);
         }
     }

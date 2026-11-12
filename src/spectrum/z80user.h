@@ -57,9 +57,9 @@ void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val);
         (x) = spec_in_byte((spectrum_t *)context, (uint16_t)(port)); \
     } while (0)
 
-#define Z80_OUTPUT_BYTE(port, x) \
+#define Z80_OUTPUT_BYTE(port, x, cycles) \
     do { \
-        spec_out_byte((spectrum_t *)context, (uint16_t)(port), (uint8_t)(x)); \
+        spec_out_byte((spectrum_t *)context, (uint16_t)(port), (uint8_t)(x), (int)(cycles)); \
     } while (0)
 
 #ifdef __cplusplus

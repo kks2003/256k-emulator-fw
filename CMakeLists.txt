@@ -57,6 +57,7 @@ target_link_libraries(256k-emulator-fw
     hardware_dma
     hardware_clocks
     hardware_vreg
+    hardware_pwm
 )
 
 pico_add_extra_outputs(256k-emulator-fw)

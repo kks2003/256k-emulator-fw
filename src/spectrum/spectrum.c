@@ -1,10 +1,9 @@
 #include "spectrum.h"
 #include "spectrum_ula.h"
 #include "spectrum_rom.h"
-#include "test_game.h"
+#include "dizzy_sna.h"
+#include "diag_sna.h"
 #include <string.h>
-
-#define CYCLES_PER_FRAME 69888 // 3.5 MHz / 50 Hz
 
 uint8_t spec_in_byte(spectrum_t *spec, uint16_t port) {
     // Port 0xFE: Keyboard & EAR
@@ -31,11 +30,25 @@ uint8_t spec_in_byte(spectrum_t *spec, uint16_t port) {
     return 0xFF;
 }
 
-void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val) {
+void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val, int cycles) {
     // Port 0xFE: Border & Beeper
     if ((port & 0x01) == 0) {
         spec->border_color = val & 0x07;
-        spec->beeper_out = (val & 0x10) ? 1 : 0;
+        uint8_t new_beep = (val & 0x10) ? 1 : 0;
+        if (new_beep != spec->beeper_out) {
+            if (spec->audio_render_buf) {
+                int start_samp = (spec->last_beeper_cycle * AUDIO_SAMPLES_PER_FRAME) / CYCLES_PER_FRAME;
+                int end_samp = (cycles * AUDIO_SAMPLES_PER_FRAME) / CYCLES_PER_FRAME;
+                if (start_samp < 0) start_samp = 0;
+                if (end_samp > AUDIO_SAMPLES_PER_FRAME) end_samp = AUDIO_SAMPLES_PER_FRAME;
+                uint32_t sample = spec->beeper_out ? ((210 << 16) | 210) : ((40 << 16) | 40);
+                for (int i = start_samp; i < end_samp; i++) {
+                    spec->audio_render_buf[i] = sample;
+                }
+            }
+            spec->last_beeper_cycle = cycles;
+            spec->beeper_out = new_beep;
+        }
     }
 }
 
@@ -53,6 +66,7 @@ void spectrum_reset(spectrum_t *spec) {
     Z80Reset(&spec->state);
     spec->border_color = 7; // White border by default
     spec->beeper_out = 0;
+    spec->last_beeper_cycle = 0;
     spec->ear_in = 0;
     spec->frame_count = 0;
     spec->flash_state = false;
@@ -68,6 +82,18 @@ void spectrum_step_frame(spectrum_t *spec) {
 
     // 50 Hz Vertical Retrace Maskable Interrupt (IM1 vector 0xFF)
     Z80Interrupt(&spec->state, 0xFF, spec);
+
+    // Complete audio buffer for current frame
+    if (spec->audio_render_buf) {
+        int start_samp = (spec->last_beeper_cycle * AUDIO_SAMPLES_PER_FRAME) / CYCLES_PER_FRAME;
+        if (start_samp < 0) start_samp = 0;
+        if (start_samp > AUDIO_SAMPLES_PER_FRAME) start_samp = AUDIO_SAMPLES_PER_FRAME;
+        uint32_t sample = spec->beeper_out ? ((210 << 16) | 210) : ((40 << 16) | 40);
+        for (int i = start_samp; i < AUDIO_SAMPLES_PER_FRAME; i++) {
+            spec->audio_render_buf[i] = sample;
+        }
+    }
+    spec->last_beeper_cycle = 0;
 
     spec->frame_count++;
     if ((spec->frame_count & 15) == 0) {
@@ -104,13 +130,17 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
     uint8_t r7 = spec->tvc_rows[7];
     uint8_t r8 = spec->tvc_rows[8];
 
-    // INS (Row 8, Bit 0): Quick load embedded snapshot (edge triggered)
+    // INS (Row 8, Bit 0): Quick load snapshot (edge triggered)
+    // INS alone -> Dizzy: Prince of the Yolkfolk
+    // SHIFT + INS or CTRL + INS -> Audio & Video Test Program
     if (r8 & 0x01) {
         if (!spec->ins_key_latched) {
             spec->ins_key_latched = true;
-            spectrum_load_sna(spec, test_game_sna, sizeof(test_game_sna));
-            memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
-            memset(spec->tvc_rows, 0, sizeof(spec->tvc_rows));
+            if ((r6 & 0x08) || (r7 & 0x10)) {
+                spectrum_load_diag(spec);
+            } else {
+                spectrum_load_dizzy(spec);
+            }
             return;
         }
     } else {
@@ -168,42 +198,42 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
     if (r0 & 0x01) spec_press_key(spec, 3, 4); // 5 (Row 0, Bit 0)
     if (r0 & 0x10) spec_press_key(spec, 4, 4); // 6 (Row 0, Bit 4)
     if (r1 & 0x80) spec_press_key(spec, 4, 3); // 7 (Row 1, Bit 7)
-    if (r1 & 0x02) spec_press_key(spec, 4, 2); // 8 (Row 1, Bit 1)
-    if (r1 & 0x04) spec_press_key(spec, 4, 1); // 9 (Row 1, Bit 2)
+    if (r1 & 0x01) spec_press_key(spec, 4, 2); // 8 (Row 1, Bit 0)
+    if (r0 & 0x20) spec_press_key(spec, 4, 1); // 9 (Row 0, Bit 5)
     if (r0 & 0x08) spec_press_key(spec, 4, 0); // 0 (Row 0, Bit 3)
 
-    // Letters (Hungarian TVC matrix mapping)
-    // Top row
-    if (r2 & 0x40) spec_press_key(spec, 2, 0); // Q (Row 2, Bit 6)
-    if (r2 & 0x04) spec_press_key(spec, 2, 1); // W (Row 2, Bit 2)
-    if (r2 & 0x02) spec_press_key(spec, 2, 2); // E (Row 2, Bit 1)
-    if (r2 & 0x80) spec_press_key(spec, 2, 3); // R (Row 2, Bit 7)
-    if (r2 & 0x01) spec_press_key(spec, 2, 4); // T (Row 2, Bit 0)
-    if (r6 & 0x40) spec_press_key(spec, 5, 4); // Y (Row 6, Bit 6)
-    if (r3 & 0x80) spec_press_key(spec, 5, 3); // U (Row 3, Bit 7)
-    if (r3 & 0x02) spec_press_key(spec, 5, 2); // I (Row 3, Bit 1)
-    if (r3 & 0x04) spec_press_key(spec, 5, 1); // O (Row 3, Bit 2)
-    if (r3 & 0x40) spec_press_key(spec, 5, 0); // P (Row 3, Bit 6)
+    // Letters (A-Z)
+    if (r2 & 0x40) spec_press_key(spec, 1, 0); // A (Row 2, Bit 6)
+    if (r2 & 0x04) spec_press_key(spec, 1, 1); // S (Row 2, Bit 2)
+    if (r2 & 0x02) spec_press_key(spec, 1, 2); // D (Row 2, Bit 1)
+    if (r2 & 0x80) spec_press_key(spec, 1, 3); // F (Row 2, Bit 7)
+    if (r2 & 0x01) spec_press_key(spec, 1, 4); // G (Row 2, Bit 0)
 
-    // Middle row
-    if (r4 & 0x40) spec_press_key(spec, 1, 0); // A (Row 4, Bit 6)
-    if (r4 & 0x04) spec_press_key(spec, 1, 1); // S (Row 4, Bit 2)
-    if (r4 & 0x02) spec_press_key(spec, 1, 2); // D (Row 4, Bit 1)
-    if (r4 & 0x80) spec_press_key(spec, 1, 3); // F (Row 4, Bit 7)
-    if (r4 & 0x01) spec_press_key(spec, 1, 4); // G (Row 4, Bit 0)
-    if (r4 & 0x10) spec_press_key(spec, 6, 4); // H (Row 4, Bit 4)
-    if (r5 & 0x80) spec_press_key(spec, 6, 3); // J (Row 5, Bit 7)
-    if (r5 & 0x02) spec_press_key(spec, 6, 2); // K (Row 5, Bit 1)
-    if (r5 & 0x04) spec_press_key(spec, 6, 1); // L (Row 5, Bit 2)
+    if (r1 & 0x40) spec_press_key(spec, 2, 0); // Q (Row 1, Bit 6)
+    if (r1 & 0x04) spec_press_key(spec, 2, 1); // W (Row 1, Bit 2)
+    if (r1 & 0x02) spec_press_key(spec, 2, 2); // E (Row 1, Bit 1)
+    if (r1 & 0x08) spec_press_key(spec, 2, 3); // R (Row 1, Bit 3)
+    if (r1 & 0x10) spec_press_key(spec, 2, 4); // T (Row 1, Bit 4)
 
-    // Bottom row
-    if (r2 & 0x10) spec_press_key(spec, 0, 1); // Z (Row 2, Bit 4)
-    if (r6 & 0x04) spec_press_key(spec, 0, 2); // X (Row 6, Bit 2)
-    if (r6 & 0x02) spec_press_key(spec, 0, 3); // C (Row 6, Bit 1)
-    if (r6 & 0x80) spec_press_key(spec, 0, 4); // V (Row 6, Bit 7)
-    if (r6 & 0x01) spec_press_key(spec, 7, 4); // B (Row 6, Bit 0)
-    if (r6 & 0x10) spec_press_key(spec, 7, 3); // N (Row 6, Bit 4)
+    if (r3 & 0x40) spec_press_key(spec, 0, 1); // Z (Row 3, Bit 6)
+    if (r3 & 0x04) spec_press_key(spec, 0, 2); // X (Row 3, Bit 2)
+    if (r3 & 0x02) spec_press_key(spec, 0, 3); // C (Row 3, Bit 1)
+    if (r3 & 0x80) spec_press_key(spec, 0, 4); // V (Row 3, Bit 7)
+
+    if (r3 & 0x01) spec_press_key(spec, 7, 4); // B (Row 3, Bit 0)
+    if (r3 & 0x10) spec_press_key(spec, 7, 3); // N (Row 3, Bit 4)
     if (r7 & 0x80) spec_press_key(spec, 7, 2); // M (Row 7, Bit 7)
+
+    if (r2 & 0x10) spec_press_key(spec, 5, 4); // H (Row 2, Bit 4)
+    if (r2 & 0x20) spec_press_key(spec, 5, 3); // J (Row 2, Bit 5)
+    if (r2 & 0x08) spec_press_key(spec, 5, 2); // K (Row 2, Bit 3)
+    if (r3 & 0x20) spec_press_key(spec, 5, 1); // L (Row 3, Bit 5)
+
+    if (r1 & 0x20) spec_press_key(spec, 5, 0); // Y (Row 1, Bit 5)
+    if (r4 & 0x01) spec_press_key(spec, 6, 4); // U (Row 4, Bit 0)
+    if (r4 & 0x80) spec_press_key(spec, 6, 3); // I (Row 4, Bit 7)
+    if (r4 & 0x02) spec_press_key(spec, 6, 2); // O (Row 4, Bit 1)
+    if (r4 & 0x04) spec_press_key(spec, 6, 1); // P (Row 4, Bit 2)
 }
 
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size) {
@@ -237,4 +267,16 @@ bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size) {
     spec->state.registers.word[Z80_SP] = (uint16_t)(sp + 2);
 
     return true;
+}
+
+void spectrum_load_dizzy(spectrum_t *spec) {
+    spectrum_load_sna(spec, dizzy_sna, sizeof(dizzy_sna));
+    memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
+    memset(spec->tvc_rows, 0, sizeof(spec->tvc_rows));
+}
+
+void spectrum_load_diag(spectrum_t *spec) {
+    spectrum_load_sna(spec, diag_sna, sizeof(diag_sna));
+    memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
+    memset(spec->tvc_rows, 0, sizeof(spec->tvc_rows));
 }
