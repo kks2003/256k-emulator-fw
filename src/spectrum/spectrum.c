@@ -186,7 +186,10 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
         spec->kempston_joy |= 0x01;
         spec_press_key(spec, 4, 2); // 8
     }
-    if (r8 & 0x08) { // FIRE (Bit 3) -> Kempston FIRE / Space / Sinclair 0
+    // FIRE (Row 8, Bit 3) or the virtual fire keys É / Á / Ű (Row 5, Bits
+    // 6 / 3 / 5: free keys right of L, comfortable for the right hand)
+    // -> Kempston FIRE / Space / Sinclair 0
+    if ((r8 & 0x08) || (r5 & (0x40 | 0x08 | 0x20))) {
         spec->kempston_joy |= 0x10;
         spec_press_key(spec, 7, 0); // Space
         spec_press_key(spec, 4, 0); // 0

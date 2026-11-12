@@ -273,7 +273,7 @@ show_menu:
 	jp z, start_spectrum_commander
 
 	cp '5'
-	jr z, .exit_menu
+	jp z, boot_original_fw
 
 	cp $1B                     ; ESC
 	jr z, .exit_menu
@@ -284,6 +284,77 @@ show_menu:
 	ld hl, msg_exit
 	call print_cstring
 	ret
+
+; ------------------------------------------------------------------------------
+; ATVALTAS AZ EREDETI TVC256k++ FIRMWARE-RE (2. firmware a kartya flash-en)
+; ------------------------------------------------------------------------------
+; Az RP2350 ujraindul es az eredeti firmware-t inditja (kikapcsolasig az marad).
+; Ujraindulas kozben a kartya nem valaszol, ezert a varakozas es a TVC hideg
+; RESET-je a TVC sajat RAM-jabol (U1, $4000) fut, nem a kartya ROM-jabol.
+FW_SWITCH_RAM               equ $4000
+CMD_BOOT_ORIGINAL           equ $10    ; REG_EMU_COMMAND: 2. firmware inditasa
+COLD_FLAG                   equ $0B22  ; $FF: hideg RESET kell (TVC ROM lista)
+
+boot_original_fw:
+	ld hl, msg_confirm_orig
+	call print_cstring
+.confirm_loop:
+	rst $30
+	db $91
+	ld a, c
+	and $DF                    ; kisbetu -> nagybetu
+	cp 'I'
+	jr z, .confirmed
+	cp 'N'
+	jp z, show_menu
+	cp $1B & $DF               ; ESC
+	jp z, show_menu
+	jr .confirm_loop
+
+.confirmed:
+	ld hl, msg_switching
+	call print_cstring
+
+	di
+	; A kodot a TVC RAM-jaba masoljuk, es beirjuk a kartya I/O portjat
+	ld hl, fw_switch_code
+	ld de, FW_SWITCH_RAM
+	ld bc, fw_switch_code_end - fw_switch_code
+	ldir
+	ld a, (card_base_port)
+	ld (FW_SWITCH_RAM + fw_switch_code_port - fw_switch_code + 1), a
+	jp FW_SWITCH_RAM
+
+; Ez a resz a TVC RAM-jaba ($4000) masolodik es onnan fut.
+fw_switch_code:
+	ld sp, FW_SWITCH_RAM + $0F00
+fw_switch_code_port:
+	ld c, $00                  ; kartya I/O port (masolaskor beirva)
+	ld a, REG_EMU_COMMAND
+	out (c), a
+	inc c
+	ld a, CMD_BOOT_ORIGINAL
+	out (c), a                 ; innentol a kartya ujraindul
+
+	; ~3 mp varakozas, amig az eredeti firmware elindul
+	ld de, 3000
+.fw_wait:
+	ld b, 0
+.fw_wait_inner:
+	djnz .fw_wait_inner        ; ~1 ms
+	dec de
+	ld a, d
+	or e
+	jr nz, .fw_wait
+
+	; Hideg RESET: COLD_FLAG = $FF, SYS ROM a 0. lapra, ugras a 0-ra.
+	; A TVC OS ujra inicializal mindent, az eredeti kartya initje is lefut.
+	ld a, $FF
+	ld (COLD_FLAG), a
+	xor a
+	out ($02), a
+	jp 0
+fw_switch_code_end:
 
 ; ------------------------------------------------------------------------------
 ; SPECTRUM EMULATOR INDITASA & OVERLAY BEKAPCSOLASA
@@ -442,14 +513,22 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.2.6\r\n"
+	db " TVC256k MULTI-EMU v0.3.0\r\n"
 	db " ========================\r\n\r\n"
 	db " [1] ZX Spectrum 48K\r\n"
 	db " [2] Dizzy (Yolkfolk)\r\n"
 	db " [3] Audio/Video Teszt\r\n"
 	db " [4] USB Commander\r\n"
-	db " [5] Vissza a BASIC-be\r\n\r\n"
+	db " [5] Eredeti 256k++ FW\r\n"
+	db " [ESC] Vissza a BASIC-be\r\n\r\n"
 	db " Valassz (1-5): ", 0
+
+msg_confirm_orig:
+	db "\r\n\r\n Eredeti TVC256k++ firmware\r\n"
+	db " kikapcsolasig. Biztos? (I/N) ", 0
+
+msg_switching:
+	db "\r\n Atvaltas, a TVC ujraindul...\r\n", 0
 
 msg_exit:
 	db "\r\n\r\n  Visszateres a BASIC-be...\r\n\r\n", 0

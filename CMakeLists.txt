@@ -42,12 +42,13 @@ add_executable(256k-emulator-fw
     src/spectrum/spectrum.c
     src/usb_host.c
     src/commander.c
+    src/fw_select.c
     ${PICO_TINYUSB_PATH}/src/portable/raspberrypi/pio_usb/hcd_pio_usb.c
     ${LITTLEFS_SRC}
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.2.6")
+pico_set_program_version(256k-emulator-fw "0.3.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
@@ -87,3 +88,21 @@ target_link_libraries(256k-emulator-fw
 )
 
 pico_add_extra_outputs(256k-emulator-fw)
+
+# -----------------------------------------------------------------------------
+# Firmware slot 1: original TVC256k++ firmware (see orig-fw/tvc256kpp.cmake)
+# and the combined UF2 that flashes all firmware slots at once.
+# -----------------------------------------------------------------------------
+include(orig-fw/tvc256kpp.cmake)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/256k-multi-fw.uf2
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/tools/make_multi_uf2.py
+            ${CMAKE_CURRENT_BINARY_DIR}/256k-multi-fw.uf2
+            ${CMAKE_CURRENT_BINARY_DIR}/256k-emulator-fw.uf2
+            ${CMAKE_CURRENT_BINARY_DIR}/tvc256kpp-orig.uf2
+    DEPENDS 256k-emulator-fw tvc256kpp-orig ${CMAKE_CURRENT_LIST_DIR}/tools/make_multi_uf2.py
+    COMMENT "Combining firmware slots into 256k-multi-fw.uf2"
+)
+add_custom_target(multi_fw_uf2 ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/256k-multi-fw.uf2)

@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.1.2`** *(Teljes z80emu ciklushelyes CPU maggal, Sinclair 48K boot és snapshot támogatással)*
+**Verzió: `v0.3.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -82,18 +82,21 @@ A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a b
 | **A..Z, 0..9** (magyar QWERTZ) | A gombon szereplő betű (a felső sorban lévő fizikai `Z` gomb a Spectrum `Z`-t, az alsó sorban lévő `Y` az `Y`-t üti) | - |
 | **RETURN** | **ENTER** | - |
 | **DEL** | **DELETE** (`Caps Shift + 0`) | - |
-| **SPACE** | **SPACE** | - |
+| **SPACE** | **SPACE** (`SHIFT + SPACE` = `BREAK`) | - |
 | **SHIFT** | `CAPS SHIFT` | - |
-| **ALT / CTRL** | `SYMBOL SHIFT` | - |
-| **ESC** | `BREAK` (`Caps Shift + Space`) | - |
-| **ALT + ESC** | **Spectrum Reset** (újraindítás a 48K BASIC-be) | - |
-| **INS** | **Gyors játékbetöltés** (beépített *Pooyan* azonnali indítása) | - |
-| **Beépített TVC Botkormány: Fel** | Cursor UP (`Caps Shift + 7`) | Irány: Fel |
-| **Beépített TVC Botkormány: Le** | Cursor DOWN (`Caps Shift + 6`) | Irány: Le |
-| **Beépített TVC Botkormány: Balra** | Cursor LEFT (`Caps Shift + 5`) | Irány: Balra |
-| **Beépített TVC Botkormány: Jobbra** | Cursor RIGHT (`Caps Shift + 8`) | Irány: Jobbra |
-| **Beépített TVC Botkormány: Tűz** (benyomás) | Space / Tűzgomb | Tűzgomb |
-| **Külső Botkormány (Joystick 2)** | Szabványos Kempston vezérlés | Teljes 4 irány + Tűz |
+| **ALT** | `SYMBOL SHIFT` | - |
+| **`,` / `.`** | `,` / `.` (`SYMBOL SHIFT + N / M`) | - |
+| **É / Á / Ű** | **Virtuális tűzgomb** (mint a botkormány tűz gombja) | Tűzgomb |
+| **LOCK** | **USB Commander** be/ki (snapshot betöltés pendrive-ról) | - |
+| **ALT + ESC** | Kilépés a TVC menübe | - |
+| **INS** | Beépített *Dizzy* betöltése (`SHIFT/CTRL + INS`: A/V teszt) | - |
+| **Beépített TVC Botkormány: Fel** | `7` | Irány: Fel |
+| **Beépített TVC Botkormány: Le** | `6` | Irány: Le |
+| **Beépített TVC Botkormány: Balra** | `5` | Irány: Balra |
+| **Beépített TVC Botkormány: Jobbra** | `8` | Irány: Jobbra |
+| **Beépített TVC Botkormány: Tűz** (benyomás) | `SPACE` és `0` | Tűzgomb |
+
+A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×8 mátrix) és a MAME `tvc.cpp` alapján van beállítva.
 
 ---
 
@@ -112,7 +115,10 @@ cmake -DPICO_BOARD=weact_studio_rp2350b_core ..
 cmake --build .
 ```
 
-A fordítás kimenete a `256k-emulator-fw.uf2` fájl.
+A fordítás kimenetei:
+- `256k-multi-fw.uf2` – **ezt érdemes flash-elni**: a multi-emulátor és az eredeti TVC256k++ firmware együtt (lásd lent).
+- `256k-emulator-fw.uf2` – csak a multi-emulátor (0. slot).
+- `tvc256kpp-orig.uf2` – csak az eredeti firmware a 0x10080000 címre (1. slot).
 
 ---
 
@@ -123,7 +129,18 @@ A fordítás kimenete a `256k-emulator-fw.uf2` fájl.
 3. Másold rá a lefordított `.uf2` fájlt a megjelenő meghajtóra (vagy használd a `picotool` segédprogramot).
 4. Tedd vissza a kártyát a TVC-be és kapcsold be a gépet.
 
-A kártya bekapcsoláskor automatikusan elindítja a Spectrum emulációt!
+A TVC BASIC-ből az `EXT n` paranccsal jön elő a menü (`n` = a kártya foglalatának sorszáma, jobbról balra 0–3).
+
+### Több firmware a kártyán
+
+A `256k-multi-fw.uf2` a flash első 1 MB-jába két firmware-t ír; a meglévő 15 MB-os LittleFS flash drive-ot nem érinti:
+
+| Slot | Flash cím | Firmware |
+| :--- | :--- | :--- |
+| 0 | `0x10000000` | multi-emulátor (bekapcsoláskor ez indul) |
+| 1 | `0x10080000` | eredeti TVC256k++ firmware v0.25 ([dikdom/tvc256kplusplus](https://github.com/dikdom/tvc256kplusplus)) |
+
+A menü **[5] Eredeti 256k++ FW** pontja (megerősítés: `I`) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: **a TVC ki- és bekapcsolásával**. Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
 
 ---
 

@@ -15,6 +15,7 @@
 #include "version.h"
 #include "usb_host.h"
 #include "commander.h"
+#include "fw_select.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -396,6 +397,16 @@ static void process_emu_command(void) {
             emu_running = true;
             break;
         default:
+            if (cmd >= EMU_CMD_BOOT_SLOT_BASE && cmd < EMU_CMD_BOOT_SLOT_BASE + FW_SLOT_COUNT) {
+                // Switch to another firmware image (e.g. the original TVC256k++
+                // firmware). The TVC waits in its own RAM meanwhile, then does
+                // a cold reset so the new firmware's card init runs.
+                emu_running = false;
+                video_mode = 0;
+                stop_audio();
+                fw_select_reboot_into((uint8_t)(cmd - EMU_CMD_BOOT_SLOT_BASE));
+                // Only returns if the slot is empty: stay in this firmware
+            }
             break;
     }
 }
@@ -427,6 +438,10 @@ static void check_tvc_reset(void) {
 }
 
 int main(void) {
+    // 0. Another firmware image selected from the TVC menu? Jump into it
+    //    before touching any hardware (see fw_select.h).
+    fw_select_boot_check();
+
     // 1. Voltage & System Clock: 336 MHz @ 1.25V (Official TVC256k++ config)
     vreg_set_voltage(VREG_VOLTAGE_1_25);
     sleep_ms(10);
