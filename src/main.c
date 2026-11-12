@@ -10,6 +10,7 @@
 #include "hardware/structs/sio.h"
 #include "hardware/pwm.h"
 #include "hardware/watchdog.h"
+#include "hardware/structs/bus_ctrl.h"
 
 #include "version.h"
 #include "usb_host.h"
@@ -95,6 +96,12 @@ static volatile uint8_t register_select = 0;
 static volatile uint8_t register_kbd_row = 0;
 static volatile bool core0_vsync_trigger = false;
 
+// Emulator command written by the TVC (REG_EMU_COMMAND). The bus IRQ only
+// records it here; Core 0's main loop does the actual (slow) work, so the
+// IRQ always returns within a single Z80 bus cycle.
+#define EMU_CMD_NONE 0xFF
+static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
+
 static uint gfx_offset;
 
 // -----------------------------------------------------------------------------
@@ -175,35 +182,8 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 if (register_select == REG_SCREEN_VIDEOMODE) {
                     video_mode = data;
                 } else if (register_select == REG_EMU_COMMAND) {
-                    if (data == 1) {
-                        init_usb_host();
-                        spectrum_reset(&spectrum);
-                        commander_close();
-                        emu_running = true;
-                    } else if (data == 2) {
-                        init_usb_host();
-                        spectrum_reset(&spectrum);
-                        spectrum_load_dizzy(&spectrum);
-                        commander_close();
-                        emu_running = true;
-                    } else if (data == 3) {
-                        init_usb_host();
-                        spectrum_reset(&spectrum);
-                        spectrum_load_diag(&spectrum);
-                        commander_close();
-                        emu_running = true;
-                    } else if (data == 4) {
-                        init_usb_host();
-                        spectrum_reset(&spectrum);
-                        commander_open();
-                        emu_running = true;
-                    } else if (data == 0) {
-                        emu_running = false;
-                        commander_close();
-                        if (dma_channel_is_busy(AUDIO_DMA_CHAN)) dma_channel_abort(AUDIO_DMA_CHAN);
-                        pwm_set_gpio_level(PIN_SOUND_LO, 128);
-                        pwm_set_gpio_level(PIN_SOUND_HI, 128);
-                    }
+                    // Deferred to Core 0 (see process_emu_command)
+                    pending_emu_cmd = data;
                 } else if (register_select >= REG_EMU_KBD_BASE && register_select < (REG_EMU_KBD_BASE + 10)) {
                     tvc_kbd_matrix[register_select - REG_EMU_KBD_BASE] = data;
                 }
@@ -285,6 +265,18 @@ static void prepare_for_start_gfx_pio(void) {
 void core1_video_entry(void) {
     bool overlay_active = false;
 
+    // TVC bus handling lives on Core 1, next to the video loop (same split as
+    // the original TVC256k++ firmware). Core 0 runs USB (pico-pio-usb), which
+    // disables interrupts for every USB packet, including the 1 ms SOF; on the
+    // same core that made the card miss Z80 ROM fetches and crash the TVC.
+    bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_PROC1_BITS;
+
+    irq_set_exclusive_handler(IO_IRQ_BANK0, irq_handler_bus);
+    gpio_set_irq_enabled(PIN_EXPn, GPIO_IRQ_EDGE_FALL, true);
+    gpio_set_irq_enabled(PIN_SLOTn, GPIO_IRQ_EDGE_FALL, true);
+    irq_set_priority(IO_IRQ_BANK0, 0x00);
+    irq_set_enabled(IO_IRQ_BANK0, true);
+
     while (1) {
         if (video_mode == 0) {
             // Mode 0: TVC native display active, overlay disabled
@@ -361,6 +353,53 @@ static void init_tables(void) {
     }
 }
 
+static void stop_audio(void) {
+    if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
+        dma_channel_abort(AUDIO_DMA_CHAN);
+    }
+    pwm_set_gpio_level(PIN_SOUND_LO, 128);
+    pwm_set_gpio_level(PIN_SOUND_HI, 128);
+}
+
+// Executes the command the TVC wrote to REG_EMU_COMMAND (runs on Core 0).
+static void process_emu_command(void) {
+    uint8_t cmd = pending_emu_cmd;
+    if (cmd == EMU_CMD_NONE) return;
+    pending_emu_cmd = EMU_CMD_NONE;
+
+    switch (cmd) {
+        case 0: // Stop
+            emu_running = false;
+            commander_close();
+            stop_audio();
+            break;
+        case 1: // ZX Spectrum 48K BASIC
+            spectrum_reset(&spectrum);
+            commander_close();
+            emu_running = true;
+            break;
+        case 2: // Dizzy
+            spectrum_reset(&spectrum);
+            spectrum_load_dizzy(&spectrum);
+            commander_close();
+            emu_running = true;
+            break;
+        case 3: // A/V diagnostic
+            spectrum_reset(&spectrum);
+            spectrum_load_diag(&spectrum);
+            commander_close();
+            emu_running = true;
+            break;
+        case 4: // USB Commander
+            spectrum_reset(&spectrum);
+            commander_open();
+            emu_running = true;
+            break;
+        default:
+            break;
+    }
+}
+
 static uint32_t last_reset_time_ms = 0;
 static bool reset_pressed_latched = false;
 
@@ -378,17 +417,13 @@ static void check_tvc_reset(void) {
             } else {
                 // SINGLE RESET (or first press):
                 // Stop emulation, turn off overlay, return cleanly to TVC BASIC!
+                // The overlay PIO belongs to Core 1: video_mode = 0 makes it
+                // switch the overlay off (EXTC = 1) at the end of the frame.
                 video_mode = 0;
                 emu_running = false;
+                pending_emu_cmd = EMU_CMD_NONE;
                 commander_close();
-                if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
-                    dma_channel_abort(AUDIO_DMA_CHAN);
-                }
-                pwm_set_gpio_level(PIN_SOUND_LO, 128);
-                pwm_set_gpio_level(PIN_SOUND_HI, 128);
-                pio_sm_set_enabled(pio0, 0, false);
-                pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
-                gpio_put(PIN_EXTC, 1);
+                stop_audio();
                 spectrum_reset(&spectrum);
                 memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
             }
@@ -447,12 +482,7 @@ int main(void) {
     memcpy(tvc_rom_space, tvc_boot_rom, sizeof(tvc_boot_rom));
     memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
 
-    // 4. Register Bus Interrupt Handler on Core 0
-    irq_set_exclusive_handler(IO_IRQ_BANK0, irq_handler_bus);
-    gpio_set_irq_enabled(PIN_EXPn, GPIO_IRQ_EDGE_FALL, true);
-    gpio_set_irq_enabled(PIN_SLOTn, GPIO_IRQ_EDGE_FALL, true);
-    irq_set_priority(IO_IRQ_BANK0, 0x00);
-    irq_set_enabled(IO_IRQ_BANK0, true);
+    // 4. Bus Interrupt Handler is registered on Core 1 (core1_video_entry)
 
     // 5. Initialize Precomputed Tables & Framebuffers
     init_tables();
@@ -493,15 +523,21 @@ int main(void) {
     }
     sleep_ms(20);
 
+    // USB host is started once, here on Core 0 (its SOF timer and all USB
+    // traffic stay on this core, away from the TVC bus IRQ on Core 1).
+    init_usb_host();
+
     // 10. Core 0 Main Loop: Spectrum Emulation Engine
     while (1) {
         check_tvc_reset();
+        process_emu_command();
 
         if (emu_running) {
             // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host
             while (!core0_vsync_trigger && emu_running) {
                 usb_host_poll();
                 check_tvc_reset();
+                process_emu_command();
                 tight_loop_contents();
             }
             core0_vsync_trigger = false;
@@ -542,9 +578,9 @@ int main(void) {
             spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
         } else {
             // Idle loop while TVC is in native mode / boot menu.
-            // NO USB polling, NO sleep_ms, NO blocking, NO interrupt delays!
-            // Core 0 is immediately available to service IO_IRQ_BANK0 for TVC bus!
-            tight_loop_contents();
+            // The TVC bus is served by Core 1, so USB can be polled freely
+            // here (keeps the pendrive enumerated and mounted).
+            usb_host_poll();
         }
     }
 
