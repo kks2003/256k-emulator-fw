@@ -275,6 +275,9 @@ show_menu:
 	cp '5'
 	jp z, boot_original_fw
 
+	cp '6'
+	jp z, start_gameboy
+
 	cp $1B                     ; ESC
 	jr z, .exit_menu
 
@@ -373,6 +376,10 @@ start_spectrum_diag:
 
 start_spectrum_commander:
 	ld a, 4
+	jr launch_emu
+
+start_gameboy:
+	ld a, 5                    ; Game Boy (ROM valaszto a pendrive-rol)
 	jr launch_emu
 
 launch_emu:
@@ -513,15 +520,16 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.3.0\r\n"
+	db " TVC256k MULTI-EMU v0.4.0\r\n"
 	db " ========================\r\n\r\n"
 	db " [1] ZX Spectrum 48K\r\n"
 	db " [2] Dizzy (Yolkfolk)\r\n"
 	db " [3] Audio/Video Teszt\r\n"
 	db " [4] USB Commander\r\n"
 	db " [5] Eredeti 256k++ FW\r\n"
+	db " [6] Game Boy (pendrive)\r\n"
 	db " [ESC] Vissza a BASIC-be\r\n\r\n"
-	db " Valassz (1-5): ", 0
+	db " Valassz (1-6): ", 0
 
 msg_confirm_orig:
 	db "\r\n\r\n Eredeti TVC256k++ firmware\r\n"

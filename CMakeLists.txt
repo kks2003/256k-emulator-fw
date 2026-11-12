@@ -43,12 +43,14 @@ add_executable(256k-emulator-fw
     src/usb_host.c
     src/commander.c
     src/fw_select.c
+    src/gameboy.c
+    orig-fw/tvc256kpp/psram.c
     ${PICO_TINYUSB_PATH}/src/portable/raspberrypi/pio_usb/hcd_pio_usb.c
     ${LITTLEFS_SRC}
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.3.0")
+pico_set_program_version(256k-emulator-fw "0.4.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
@@ -72,6 +74,7 @@ target_include_directories(256k-emulator-fw PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/lib/fatfs
     ${CMAKE_CURRENT_LIST_DIR}/lib/pico-pio-usb/src
     ${CMAKE_CURRENT_LIST_DIR}/lib/littlefs
+    ${CMAKE_CURRENT_LIST_DIR}/lib/peanut-gb
 )
 
 target_link_libraries(256k-emulator-fw

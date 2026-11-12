@@ -2,6 +2,7 @@
 #include "usb_host.h"
 #include "ff.h"
 #include "spectrum.h"
+#include "gameboy.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -27,6 +28,20 @@ static bool esc_latched = false;
 
 // Last load error (shown under the file list), empty if none
 static char status_msg[32] = "";
+
+// What the Commander loads: Spectrum snapshots or Game Boy ROMs.
+// Each mode remembers its own folder.
+static int mode = COMMANDER_MODE_SPECTRUM;
+static char saved_path[COMMANDER_MODE_COUNT][128] = { "0:/", "0:/" };
+
+static bool has_extension(const char *name, const char *ext);
+
+static bool is_listed_file(const char *name) {
+    if (mode == COMMANDER_MODE_GAMEBOY) {
+        return has_extension(name, ".gb") || has_extension(name, ".gbc");
+    }
+    return has_extension(name, ".sna") || has_extension(name, ".z80");
+}
 
 static void set_status(const char *fmt, ...) {
     va_list ap;
@@ -103,7 +118,7 @@ static void reload_directory(void) {
         if (strlen(fno.fname) >= MAX_NAME_LEN) continue;
 
         if (!(fno.fattrib & AM_DIR)) {
-            if (has_extension(fno.fname, ".sna") || has_extension(fno.fname, ".z80")) {
+            if (is_listed_file(fno.fname)) {
                 strcpy(file_names[file_count], fno.fname);
                 is_directory[file_count] = false;
                 file_count++;
@@ -143,9 +158,70 @@ void commander_close(void) {
     active = false;
 }
 
+void commander_open_mode(int new_mode) {
+    if (new_mode < 0 || new_mode >= COMMANDER_MODE_COUNT) return;
+    if (new_mode != mode) {
+        strcpy(saved_path[mode], current_path);
+        mode = new_mode;
+        strcpy(current_path, saved_path[mode]);
+    }
+    commander_open();
+}
+
+int commander_mode(void) {
+    return mode;
+}
+
 void commander_toggle(void) {
     if (active) commander_close();
-    else commander_open();
+    else commander_open_mode(COMMANDER_MODE_SPECTRUM);
+}
+
+// Copy a Game Boy ROM from the pendrive into PSRAM and start it.
+static void load_gameboy_rom(const char *path) {
+    size_t max_size = 0;
+    uint8_t *dst = gameboy_rom_buffer(&max_size);
+    if (!dst) {
+        set_status("Nincs PSRAM a kartyan");
+        return;
+    }
+
+    FIL fil;
+    FRESULT res = f_open(&fil, path, FA_READ);
+    if (res != FR_OK) {
+        set_status("Nem nyithato meg (%d)", (int)res);
+        return;
+    }
+    FSIZE_t fsize = f_size(&fil);
+    if (fsize > max_size) {
+        f_close(&fil);
+        set_status("Tul nagy GB ROM");
+        return;
+    }
+
+    // Through a RAM bounce buffer: USB/FatFS should not DMA into PSRAM
+    size_t done = 0;
+    while (done < fsize) {
+        UINT chunk = (UINT)((fsize - done) < sizeof(sna_buffer) ? (fsize - done) : sizeof(sna_buffer));
+        UINT bytes_read = 0;
+        res = f_read(&fil, sna_buffer, chunk, &bytes_read);
+        if (res != FR_OK || bytes_read != chunk) {
+            f_close(&fil);
+            set_status("Olvasasi hiba (%d)", (int)res);
+            return;
+        }
+        memcpy(dst + done, sna_buffer, bytes_read);
+        done += bytes_read;
+    }
+    f_close(&fil);
+
+    const char *err = gameboy_start((size_t)fsize);
+    if (err) {
+        set_status("%s", err);
+        return;
+    }
+    status_msg[0] = '\0';
+    commander_close();
 }
 
 static void load_selected_file(spectrum_t *spec) {
@@ -185,6 +261,11 @@ static void load_selected_file(spectrum_t *spec) {
     snprintf(full_path, sizeof(full_path), "%s%s%s", current_path,
              (plen > 0 && current_path[plen - 1] == '/') ? "" : "/",
              file_names[selected_idx]);
+
+    if (mode == COMMANDER_MODE_GAMEBOY) {
+        load_gameboy_rom(full_path);
+        return;
+    }
 
     FIL fil;
     FRESULT res = f_open(&fil, full_path, FA_READ);
@@ -345,7 +426,9 @@ void commander_render(uint8_t *fb) {
     const uint8_t c_text = 15;  // White
 
     // Top border line (row 1)
-    draw_string(fb, 1, 1, "+--- USB COMMANDER (PENDRIVE) ---+", c_title, c_bg, 30);
+    draw_string(fb, 1, 1, (mode == COMMANDER_MODE_GAMEBOY) ? "+--- USB COMMANDER (GAME BOY) ---+"
+                                                           : "+--- USB COMMANDER (PENDRIVE) ---+",
+                c_title, c_bg, 30);
 
     // Path row (row 2)
     char path_buf[32];
@@ -362,7 +445,9 @@ void commander_render(uint8_t *fb) {
             draw_string(fb, 1, r, "", c_text, c_bg, 30);
         }
     } else if (file_count == 0) {
-        draw_string(fb, 1, 4, "  A mappa ures (.SNA/.Z80)       ", c_text, c_bg, 30);
+        draw_string(fb, 1, 4, (mode == COMMANDER_MODE_GAMEBOY) ? "  A mappa ures (.GB/.GBC)        "
+                                                               : "  A mappa ures (.SNA/.Z80)       ",
+                    c_text, c_bg, 30);
         for (int r = 5; r <= 17; r++) {
             draw_string(fb, 1, r, "", c_text, c_bg, 30);
         }

@@ -16,6 +16,7 @@
 #include "usb_host.h"
 #include "commander.h"
 #include "fw_select.h"
+#include "gameboy.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -102,6 +103,10 @@ static volatile bool core0_vsync_trigger = false;
 // IRQ always returns within a single Z80 bus cycle.
 #define EMU_CMD_NONE 0xFF
 static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
+
+// Which emulator runs while emu_running (Core 0 only)
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY } emu_kind_t;
+static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
 
@@ -375,25 +380,41 @@ static void process_emu_command(void) {
             stop_audio();
             break;
         case 1: // ZX Spectrum 48K BASIC
+            emu_kind = EMU_KIND_SPECTRUM;
             spectrum_reset(&spectrum);
             commander_close();
             emu_running = true;
             break;
         case 2: // Dizzy
+            emu_kind = EMU_KIND_SPECTRUM;
             spectrum_reset(&spectrum);
             spectrum_load_dizzy(&spectrum);
             commander_close();
             emu_running = true;
             break;
         case 3: // A/V diagnostic
+            emu_kind = EMU_KIND_SPECTRUM;
             spectrum_reset(&spectrum);
             spectrum_load_diag(&spectrum);
             commander_close();
             emu_running = true;
             break;
         case 4: // USB Commander
+            emu_kind = EMU_KIND_SPECTRUM;
             spectrum_reset(&spectrum);
-            commander_open();
+            commander_open_mode(COMMANDER_MODE_SPECTRUM);
+            emu_running = true;
+            break;
+        case 5: // Nintendo Game Boy (ROM from the pendrive, see gameboy.h)
+            emu_kind = EMU_KIND_GAMEBOY;
+            stop_audio(); // no Game Boy sound yet
+            gameboy_draw_border(tvc_overlay_fb[0]);
+            gameboy_draw_border(tvc_overlay_fb[1]);
+            if (!gameboy_has_rom()) {
+                commander_open_mode(COMMANDER_MODE_GAMEBOY);
+            } else {
+                commander_close();
+            }
             emu_running = true;
             break;
         default:
@@ -535,6 +556,10 @@ int main(void) {
     // traffic stay on this core, away from the TVC bus IRQ on Core 1).
     init_usb_host();
 
+    // 8 MB PSRAM (Game Boy ROMs). Core 1 serves the TVC bus meanwhile; it runs
+    // from RAM, so the QMI direct-mode setup of the PSRAM does not disturb it.
+    gameboy_init_hw();
+
     // 10. Core 0 Main Loop: Spectrum Emulation Engine
     while (1) {
         check_tvc_reset();
@@ -551,6 +576,30 @@ int main(void) {
             core0_vsync_trigger = false;
 
             if (!emu_running) continue;
+
+            if (emu_kind == EMU_KIND_GAMEBOY) {
+                usb_host_poll();
+                uint8_t *fb = tvc_overlay_fb[fb_render_idx];
+                bool was_commander = commander_is_active();
+                if (was_commander) {
+                    commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
+                    if (commander_is_active()) {
+                        commander_render(fb);
+                    } else {
+                        // Commander closed: clear its leftovers in both buffers
+                        gameboy_draw_border(tvc_overlay_fb[0]);
+                        gameboy_draw_border(tvc_overlay_fb[1]);
+                    }
+                } else {
+                    gameboy_run_tvc_frame(fb, (const uint8_t *)tvc_kbd_matrix);
+                }
+
+                uint8_t cur = fb_render_idx;
+                fb_render_idx = fb_display_idx;
+                fb_display_idx = cur;
+                spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
+                continue;
+            }
 
             // Start playing audio buffer prepared during previous frame via DMA
             if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {

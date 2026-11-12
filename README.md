@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.3.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.4.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -22,7 +22,7 @@ A TVC számítógép ebben a felállásban egy intelligens „retro terminálké
 | Rendszer | Felbontás | Natív illeszkedés | Státusz |
 | :--- | :---: | :---: | :---: |
 | **Sinclair ZX Spectrum 48K** | **256 × 192** | **100% pixel-pontos (24 px border)** | 🟢 Kész / Tesztelés alatt |
-| **Nintendo Game Boy (Classic)** | 160 × 144 | Középre zárt ablakban kerettel | 🟡 Tervezett |
+| **Nintendo Game Boy (Classic)** | 160 × 144 | Középre zárt ablakban kerettel | 🟠 Kísérleti (Peanut-GB, hang nélkül, hardveren még nem tesztelt) |
 | **ColecoVision / Sega SG-1000** | 256 × 192 | 100% pixel-pontos | 🟡 Tervezett |
 | **Commodore VIC-20** | 176 × 184 | Kényelmesen elfér a 256 pixelben | 🟡 Tervezett |
 
@@ -97,6 +97,20 @@ A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a b
 | **Beépített TVC Botkormány: Tűz** (benyomás) | `SPACE` és `0` | Tűzgomb |
 
 A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×8 mátrix) és a MAME `tvc.cpp` alapján van beállítva.
+
+### 🎮 Game Boy (menü [6], kísérleti)
+
+A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. Hang és mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
+
+| TVC | Game Boy |
+| :--- | :--- |
+| Botkormány (beépített és külső) | D-pad |
+| FIRE, **É**, X | A |
+| ACC, **Á**, Z | B |
+| RETURN | START |
+| SPACE, **Ű** | SELECT |
+| LOCK | ROM választó (Commander) |
+| ALT + ESC | vissza a TVC menübe (a [6] utána ott folytatja) |
 
 ---
 
