@@ -25,13 +25,13 @@ pico_sdk_init()
 
 add_executable(256k-emulator-fw
     src/main.c
-    src/spectrum/z80.c
+    src/spectrum/z80emu.c
     src/spectrum/spectrum_ula.c
     src/spectrum/spectrum.c
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.1.1")
+pico_set_program_version(256k-emulator-fw "0.1.2")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 

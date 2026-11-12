@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.1.1`** *(ZX Spectrum 48K teljes hardveres busz- és videóillesztéssel)*
+**Verzió: `v0.1.2`** *(Teljes z80emu ciklushelyes CPU maggal, Sinclair 48K boot és snapshot támogatással)*
 
 ---
 

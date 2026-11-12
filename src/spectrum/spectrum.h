@@ -1,7 +1,7 @@
 #ifndef SPECTRUM_H
 #define SPECTRUM_H
 
-#include "z80.h"
+#include "z80emu.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
@@ -11,9 +11,11 @@ extern "C" {
 #endif
 
 typedef struct spectrum_s {
-    z80_t cpu;
+    // 64 KB memory at offset 0 (0x0000-0x3FFF: ROM, 0x4000-0xFFFF: RAM)
+    uint8_t memory[65536];
 
-    uint8_t memory[65536]; // 0x0000-0x3FFF: ROM, 0x4000-0xFFFF: RAM
+    // Z80 CPU state
+    Z80_STATE state;
 
     uint8_t border_color;
     uint8_t beeper_out;
