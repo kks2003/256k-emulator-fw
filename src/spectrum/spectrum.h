@@ -43,8 +43,8 @@ void spectrum_init(spectrum_t *spec, uint8_t *framebuffer);
 void spectrum_reset(spectrum_t *spec);
 void spectrum_step_frame(spectrum_t *spec);
 
-// Update keyboard state from TVC matrix
-void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row_data);
+// Update keyboard state from TVC matrix (10 rows)
+void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix);
 
 // Load .SNA snapshot (48K)
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size);

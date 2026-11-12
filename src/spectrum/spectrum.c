@@ -23,8 +23,8 @@ uint8_t spec_in_byte(spectrum_t *spec, uint16_t port) {
         return res;
     }
 
-    // Kempston Joystick: Port 0x1F (A5 low or exact 0x1F)
-    if ((port & 0x20) == 0 || (port & 0xFF) == 0x1F) {
+    // Kempston Joystick: Port 0x1F
+    if ((port & 0xFF) == 0x1F) {
         return spec->kempston_joy;
     }
 
@@ -87,9 +87,8 @@ static inline void spec_press_key(spectrum_t *spec, int row, int bit) {
     spec->kbd_rows[row] &= ~(1 << bit);
 }
 
-void spectrum_update_tvc_keyboard(spectrum_t *spec, uint8_t row_idx, uint8_t row_data) {
-    if (row_idx >= 10) return;
-    spec->tvc_rows[row_idx] = row_data;
+void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
+    memcpy(spec->tvc_rows, matrix, 10);
 
     // Reset Spectrum keyboard matrix to all released (0xFF)
     memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));

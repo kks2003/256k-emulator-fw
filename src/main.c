@@ -394,9 +394,7 @@ int main(void) {
             core0_vsync_trigger = false;
 
             // Update TVC keyboard matrix from shared memory (non-blocking!)
-            for (int r = 0; r < 10; r++) {
-                spectrum_update_tvc_keyboard(&spectrum, (uint8_t)r, tvc_kbd_matrix[r]);
-            }
+            spectrum_update_tvc_keyboard(&spectrum, (const uint8_t *)tvc_kbd_matrix);
 
             // Step 1 full Spectrum frame (69,888 cycles @ 3.5 MHz) into back-buffer
             spectrum_step_frame(&spectrum);
