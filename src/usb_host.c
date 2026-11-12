@@ -15,6 +15,17 @@ FIL dsk_file_usb;
 lfs_file_t dsk_file_lfs;
 lfs_t *dsk_lfs_fs = NULL;
 
+// Stub HID callbacks in case HID host is ever linked
+__attribute__((weak)) void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_report, uint16_t desc_len) {
+    (void)dev_addr; (void)instance; (void)desc_report; (void)desc_len;
+}
+__attribute__((weak)) void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
+    (void)dev_addr; (void)instance;
+}
+__attribute__((weak)) void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* report, uint16_t len) {
+    (void)dev_addr; (void)instance; (void)report; (void)len;
+}
+
 #define PIN_USB_DM 30
 #define PIN_USB_DP 31
 
