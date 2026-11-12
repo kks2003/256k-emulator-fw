@@ -42,15 +42,24 @@ static bool ready = false;
 static bool lock_latched = true;
 
 // -----------------------------------------------------------------------------
-// Virtual tape (.ptp): generated on the fly, as MAME's primoptp.cpp does.
+// Virtual tape (.ptp). The signal is generated on the fly as the primotools
+// ptp2wav converter (github.com/vargaviktor/primotools, linked from
+// primo.homeserver.hu) and MAME's primoptp.cpp do:
+//   per file:  0.25 s silence, 512 x 0xAA file sync,
+//   per block: 96 x 0xFF + 3 x 0xD3 block sync, then the block data,
+//   the file ends with its 0xAA (closing) block, then 0.25 s silence.
+// Bits MSB first; "1" = 312 us high + 312 us low, "0" = 936 us + 936 us.
+// PTP layout: file = [0xFF][size lo][size hi] (size includes these 3 bytes),
+// then blocks [0x55 normal | 0xAA closing][len lo][len hi][len bytes].
 // The tape only runs while the Primo reads the tape input (LOAD), so there is
 // no need to press "play" at the right moment.
 // -----------------------------------------------------------------------------
 #define TAPE_BIT1_HALF  780     // 312 us at 2.5 MHz
-#define TAPE_BIT0_HALF  2340    // 3 * TAPE_BIT1_HALF
-#define TAPE_PAUSE      226757  // 2000 samples at 22050 Hz
+#define TAPE_BIT0_HALF  2340    // 936 us
+#define TAPE_PAUSE      625000  // 0.25 s
 
-enum { TP_IDLE, TP_PAUSE, TP_FILE_PILOT, TP_BLOCK_PILOT, TP_BLOCK_SYNC, TP_BLOCK_DATA, TP_END };
+enum { TP_IDLE, TP_PAUSE_PRE, TP_FILE_PILOT, TP_BLOCK_PILOT, TP_BLOCK_SYNC, TP_BLOCK_DATA,
+       TP_PAUSE_POST, TP_END };
 
 typedef struct {
     const uint8_t *data;
@@ -67,7 +76,8 @@ typedef struct {
     uint32_t file_pos;      // offset of the current file in data
     uint32_t file_end;
     uint32_t block_pos, block_end;
-    int count;              // bytes left in the current pilot
+    uint8_t block_id;
+    int count;              // bytes left in the current sync field
     uint8_t byte;
     int bit;                // 7..0
     int half;               // 0: high half, 1: low half
@@ -75,22 +85,20 @@ typedef struct {
 
 static tape_t tape;
 
-// Load the next byte to send; returns false at the end of the tape
+// Load the next byte to send; returns false when a pause (or the end) follows
 static bool tape_next_byte(void) {
     for (;;) {
         switch (tape.phase) {
             case TP_FILE_PILOT:
                 if (tape.count-- > 0) { tape.byte = 0xAA; return true; }
                 tape.block_pos = tape.file_pos + 3;
+                tape.block_id = 0;
                 tape.phase = TP_BLOCK_PILOT;
                 tape.count = 96;
                 continue;
             case TP_BLOCK_PILOT:
-                if (tape.block_pos + 3 > tape.file_end) {
-                    // file done: next file (pause first)
-                    tape.file_pos = tape.file_end;
-                    if (tape.file_pos + 3 > tape.size) { tape.phase = TP_END; return false; }
-                    tape.phase = TP_PAUSE;
+                if (tape.block_id == 0xAA || tape.block_pos + 3 > tape.file_end) {
+                    tape.phase = TP_PAUSE_POST;     // file done
                     return false;
                 }
                 if (tape.count-- > 0) { tape.byte = 0xFF; return true; }
@@ -100,6 +108,7 @@ static bool tape_next_byte(void) {
             case TP_BLOCK_SYNC:
                 if (tape.count-- > 0) { tape.byte = 0xD3; return true; }
                 {
+                    tape.block_id = tape.data[tape.block_pos];
                     uint32_t bsize = tape.data[tape.block_pos + 1] | (tape.data[tape.block_pos + 2] << 8);
                     tape.block_pos += 3;
                     tape.block_end = tape.block_pos + bsize;
@@ -120,7 +129,7 @@ static bool tape_next_byte(void) {
 
 // Advance to the next segment (half bit or pause); sets level, returns duration
 static uint32_t tape_next_segment(void) {
-    if (tape.phase == TP_PAUSE) {
+    if (tape.phase == TP_PAUSE_PRE) {
         uint32_t fsize = tape.data[tape.file_pos + 1] | (tape.data[tape.file_pos + 2] << 8);
         tape.file_end = tape.file_pos + fsize;
         if (fsize < 3 || tape.file_end > tape.size) tape.file_end = tape.size;
@@ -131,17 +140,19 @@ static uint32_t tape_next_segment(void) {
         tape.level = 0;
         return TAPE_PAUSE;
     }
+    if (tape.phase == TP_PAUSE_POST) {
+        tape.file_pos = tape.file_end;      // next file (if any)
+        tape.phase = (tape.file_pos + 3 <= tape.size) ? TP_PAUSE_PRE : TP_END;
+        tape.level = 0;
+        return TAPE_PAUSE;
+    }
     if (tape.phase == TP_END || tape.phase == TP_IDLE) {
         tape.level = 0;
         return 0xFFFFFFFFu / 2;
     }
     if (tape.half == 1) {           // start the next bit
         if (tape.bit <= 0) {
-            if (!tape_next_byte()) {
-                if (tape.phase == TP_PAUSE) return tape_next_segment();
-                tape.level = 0;
-                return 0xFFFFFFFFu / 2;
-            }
+            if (!tape_next_byte()) return tape_next_segment(); // pause follows
             tape.bit = 8;
         }
         tape.bit--;
@@ -155,7 +166,7 @@ static uint32_t tape_next_segment(void) {
 }
 
 static void tape_rewind(void) {
-    tape.phase = TP_PAUSE;
+    tape.phase = TP_PAUSE_PRE;
     tape.file_pos = 0;
     tape.playing = false;
     tape.paused_at = 0;
@@ -173,8 +184,8 @@ static uint8_t tape_input(uint32_t now) {
     uint32_t t = now - tape.origin;
     while (t >= tape.seg_end) {
         uint32_t d = tape_next_segment();
-        tape.seg_end += d;
         if (d >= 0xFFFFFFFFu / 2) { tape.seg_end = 0xFFFFFFFFu; break; }
+        tape.seg_end += d;
     }
     return tape.level ? 0 : 1;
 }
@@ -360,12 +371,18 @@ void primo_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_ma
 
 // -----------------------------------------------------------------------------
 const char *primo_insert_tape(const uint8_t *ptp, size_t size) {
-    // Validate the file chain: [type][size lo][size hi] ... (size includes header)
+    // Validate the file chain: [0xFF][size lo][size hi] blocks...
     uint32_t pos = 0;
     int files = 0;
-    while (pos + 3 <= size) {
+    while (pos + 3 <= size && ptp[pos] == 0xFF) {
         uint32_t fsize = ptp[pos + 1] | (ptp[pos + 2] << 8);
         if (fsize < 3 || pos + fsize > size) break;
+        // blocks: 0x55 / 0xAA + length
+        uint32_t b = pos + 3;
+        while (b + 3 <= pos + fsize) {
+            if (ptp[b] != 0x55 && ptp[b] != 0xAA) return "Hibas .PTP blokk";
+            b += 3 + (ptp[b + 1] | (ptp[b + 2] << 8));
+        }
         pos += fsize;
         files++;
     }
@@ -377,6 +394,85 @@ const char *primo_insert_tape(const uint8_t *ptp, size_t size) {
     tape.loaded = true;
     tape_rewind();
     return NULL;
+}
+
+// .PRI (.PRG) -> .PTP, as the pri2ptp tool of primotools does it:
+// PRI records: D1 / D5 / D7 / D9 [load addr][byte count][data] (BASIC
+// program / screen / BASIC data / machine code), C3 [start addr] (machine
+// code end), C9 (BASIC end). Tape blocks: 0x55 [len] [F1|F5|F7|F9][block no
+// (BCD)][addr][count (0 = 256)][data][CRC], name block 0x83, closing block
+// 0xAA [B9 + start address | B1/B5/B7]. CRC: low byte of the sum of block
+// number, address, count and data.
+static uint8_t bcd(uint8_t x) {
+    return (uint8_t)(((x / 10) % 10) << 4 | (x % 10));
+}
+
+const char *primo_pri_to_ptp(const uint8_t *pri, size_t size, const char *name,
+                             uint8_t *out, size_t out_max, size_t *out_size) {
+    size_t o = 0, i = 0;
+    uint8_t blknum = 1, last_type = 0xD1;
+#define PUT(x) do { if (o >= out_max) return "Tul nagy .PRI fajl"; out[o++] = (uint8_t)(x); } while (0)
+
+    PUT(0xFF); PUT(0); PUT(0);                       // file header, size patched later
+    size_t nlen = strlen(name);
+    if (nlen > 16) nlen = 16;
+    PUT(0x55); PUT(4 + nlen); PUT(0);                // name block
+    PUT(0x83); PUT(0x00); PUT(nlen);
+    uint16_t crc = (uint16_t)nlen;
+    for (size_t k = 0; k < nlen; k++) {
+        uint8_t c = (uint8_t)name[k];
+        if (c >= 'a' && c <= 'z') c -= 32;
+        PUT(c);
+        crc += c;
+    }
+    PUT(crc & 0xFF);
+
+    for (;;) {
+        if (i >= size) return "Hibas .PRI (nincs vege)";
+        uint8_t type = pri[i++];
+        if (type == 0xD1 || type == 0xD5 || type == 0xD7 || type == 0xD9) {
+            if (i + 4 > size) return "Hibas .PRI rekord";
+            uint16_t addr = pri[i] | (pri[i + 1] << 8);
+            uint32_t count = pri[i + 2] | (pri[i + 3] << 8);
+            i += 4;
+            if (i + count > size) return "Hibas .PRI rekord";
+            last_type = type;
+            while (count > 0) {
+                uint32_t n = count > 256 ? 256 : count;
+                PUT(0x55); PUT((6 + n) & 0xFF); PUT((6 + n) >> 8);
+                PUT(type + 0x20);                    // F1 / F5 / F7 / F9
+                uint8_t bn = bcd(blknum++);
+                PUT(bn); PUT(addr & 0xFF); PUT(addr >> 8); PUT(n & 0xFF);
+                crc = (uint16_t)(bn + (addr & 0xFF) + (addr >> 8) + (n & 0xFF));
+                for (uint32_t k = 0; k < n; k++) { PUT(pri[i]); crc += pri[i]; i++; }
+                PUT(crc & 0xFF);
+                addr = (uint16_t)(addr + n);
+                count -= n;
+            }
+        } else if (type == 0xC3) {                   // machine code end + start address
+            if (i + 2 > size) return "Hibas .PRI vege";
+            uint16_t start = pri[i] | (pri[i + 1] << 8);
+            uint8_t bn = bcd(blknum);
+            PUT(0xAA); PUT(5); PUT(0);
+            PUT(0xB9); PUT(bn); PUT(start & 0xFF); PUT(start >> 8);
+            PUT((bn + (start & 0xFF) + (start >> 8)) & 0xFF);
+            break;
+        } else if (type == 0xC9) {                   // BASIC / screen / data end
+            uint8_t bn = bcd(blknum);
+            PUT(0xAA); PUT(3); PUT(0);
+            PUT(last_type - 0x20);                   // B1 / B5 / B7
+            PUT(bn); PUT(bn);
+            break;
+        } else {
+            return "Ismeretlen .PRI rekord";
+        }
+    }
+    if (o > 0xFFFF) return "Tul nagy .PRI fajl";
+    out[1] = o & 0xFF;
+    out[2] = (uint8_t)(o >> 8);
+    *out_size = o;
+    return NULL;
+#undef PUT
 }
 
 const char *primo_quickload(const uint8_t *pp, size_t size) {

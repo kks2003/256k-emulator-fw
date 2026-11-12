@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.6.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.6.1`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -117,7 +117,8 @@ A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölt
 
 Microkey Primo A-64/B-64 emuláció (2,5 MHz Z80, 48 kB RAM, 256×192 fekete-fehér kép, hang). A gép ROM-ját jogi okból nem tartalmazza a firmware: a pendrive `/roms/primo.rom` fájlját (16 kB; `primob64.rom` vagy `primoa64.rom` néven is jó) tölti be.
 
-- **Programok:** LOCK → USB Commander (Primo mód). `.PTP` szalagkép: kiválasztás után a Primón `LOAD` – a szalag magától indul, amikor a Primo olvasni kezdi, és gyorsítva (8×) töltődik. `.PP` fájl: azonnal betöltődik és elindul.
+- **Programok:** LOCK → USB Commander (Primo mód). `.PTP` szalagkép vagy `.PRI` (`.PRG`) fájl: kiválasztás után a Primón `LOAD` – a szalag magától indul, amikor a Primo olvasni kezdi, és gyorsítva (8×) töltődik. A `.PRI`-t a firmware a [primotools](https://github.com/vargaviktor/primotools) `pri2ptp` eljárásával alakítja szalaggá. `.PP` fájl: azonnal betöltődik és elindul.
+- **Források:** [primo.homeserver.hu](http://primo.homeserver.hu/) (PTP formátum), a primotools PTP→WAV átalakítója (szalagjel), MAME `primo.cpp` (hardver).
 - **Billentyűk:** felirat szerint (a magyar ékezetes betűk is), DEL = CLS, ESC = BRK, ALT = UPPER, CTRL = CTR; a botkormány a kurzorbillentyűket adja, a tűz a SPACE-t.
 
 ### 🇭🇺 HT-1080Z (menü [6])

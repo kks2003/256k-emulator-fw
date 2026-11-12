@@ -44,7 +44,7 @@ static bool is_listed_file(const char *name) {
         return has_extension(name, ".gb") || has_extension(name, ".gbc");
     }
     if (mode == COMMANDER_MODE_PRIMO) {
-        return has_extension(name, ".ptp") || has_extension(name, ".pp");
+        return has_extension(name, ".ptp") || has_extension(name, ".pri") || has_extension(name, ".pp");
     }
     if (mode == COMMANDER_MODE_HT1080Z) {
         return has_extension(name, ".cas") || has_extension(name, ".cmd");
@@ -268,8 +268,19 @@ static void load_tape_or_program(const char *path, const char *name) {
             set_status(too_big ? "Tul nagy .PP fajl" : "Olvasasi hiba");
             return;
         }
-        err = (mode == COMMANDER_MODE_PRIMO) ? primo_quickload(sna_buffer, got)
-                                             : ht1080z_load_cmd(sna_buffer, got);
+        if (mode == COMMANDER_MODE_PRIMO && has_extension(name, ".pri")) {
+            // .PRI -> tape image in PSRAM, then LOAD on the Primo
+            char tape_name[17];
+            size_t nl = 0;
+            while (name[nl] && name[nl] != '.' && nl < 16) { tape_name[nl] = name[nl]; nl++; }
+            tape_name[nl] = '\0';
+            err = primo_pri_to_ptp(sna_buffer, got, tape_name, emu_psram(EMU_PSRAM_TAPE),
+                                   emu_psram_ok() ? EMU_PSRAM_TAPE_MAX : 0, &size);
+            if (!err) err = primo_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
+        } else {
+            err = (mode == COMMANDER_MODE_PRIMO) ? primo_quickload(sna_buffer, got)
+                                                 : ht1080z_load_cmd(sna_buffer, got);
+        }
     }
     if (err) {
         set_status("%s", err);
@@ -494,7 +505,7 @@ void commander_render(uint8_t *fb) {
     static const char *const empty_msgs[COMMANDER_MODE_COUNT] = {
         "  A mappa ures (.SNA/.Z80)       ",
         "  A mappa ures (.GB/.GBC)        ",
-        "  A mappa ures (.PTP/.PP)        ",
+        "  A mappa ures (.PTP/.PRI/.PP)   ",
         "  A mappa ures (.CAS/.CMD)       ",
     };
     draw_string(fb, 1, 1, titles[mode], c_title, c_bg, 30);

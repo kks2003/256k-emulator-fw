@@ -55,7 +55,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.6.0")
+pico_set_program_version(256k-emulator-fw "0.6.1")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
