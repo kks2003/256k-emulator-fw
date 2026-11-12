@@ -73,14 +73,10 @@ void init_usb_host(void) {
 
     tuh_configure(1, TUH_CFGID_RPI_PIO_USB_CONFIGURATION, &pio_cfg);
     tuh_init(1);
-    tud_init(0);
 }
 
 void usb_host_poll(void) {
     tuh_task();
-    if (tud_cdc_connected()) {
-        tud_task();
-    }
 }
 
 void main_loop_task(void) {
@@ -106,7 +102,8 @@ void tuh_msc_mount_cb(uint8_t dev_addr) {
 
     char path[3] = "0:";
     path[0] += pdrv;
-    if (f_mount(&fatfs_drive, path, 1) == FR_OK) {
+    if (f_mount(&fatfs_drive, path, 0) == FR_OK) {
+        f_chdrive(path);
         usb_msc_mounted = true;
     }
 }

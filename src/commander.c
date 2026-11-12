@@ -171,6 +171,17 @@ static void load_selected_file(spectrum_t *spec) {
 void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
     if (!active) return;
 
+    // Dynamic pendrive detection: auto-reload when drive finishes mounting or list is empty
+    static bool was_mounted = false;
+    bool is_mounted = usb_is_drive_mounted();
+    if (is_mounted && (!was_mounted || file_count == 0)) {
+        was_mounted = true;
+        reload_directory();
+    } else if (!is_mounted && was_mounted) {
+        was_mounted = false;
+        file_count = 0;
+    }
+
     uint8_t r5 = tvc_matrix[5];
     uint8_t r7 = tvc_matrix[7];
     uint8_t r8 = tvc_matrix[8];

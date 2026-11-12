@@ -55,7 +55,7 @@ extern "C" {
 
 
 // Enable device stack
-#define CFG_TUD_ENABLED     1
+#define CFG_TUD_ENABLED     0
 
 // Enable host stack with pio-usb if Pico-PIO-USB library is available
 #define CFG_TUH_ENABLED     1

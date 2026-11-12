@@ -9,6 +9,7 @@
 #include "hardware/irq.h"
 #include "hardware/structs/sio.h"
 #include "hardware/pwm.h"
+#include "hardware/watchdog.h"
 
 #include "version.h"
 #include "usb_host.h"
@@ -121,23 +122,7 @@ static inline uint8_t get_data_in(void) {
 static void __not_in_flash_func(irq_handler_bus)(void) {
     uint32_t gpios = sio_hw->gpio_in;
 
-    // 1. PIN_RESET: TVC Hardware Reset Button Pressed
-    if ((gpios & (1u << PIN_RESET)) == 0) {
-        gpio_acknowledge_irq(PIN_RESET, GPIO_IRQ_EDGE_FALL);
-        video_mode = 0;
-        emu_running = false;
-        if (dma_channel_is_busy(AUDIO_DMA_CHAN)) dma_channel_abort(AUDIO_DMA_CHAN);
-        pwm_set_gpio_level(PIN_SOUND_LO, 128);
-        pwm_set_gpio_level(PIN_SOUND_HI, 128);
-        pio_sm_set_enabled(pio0, 0, false);
-        pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
-        gpio_put(PIN_EXTC, 1);
-        spectrum_reset(&spectrum);
-        memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
-        return;
-    }
-
-    // 2. EXPn: TVC Reading / Writing Extension Memory ($C000 - $DFFF, 8 KB)
+    // 1. EXPn: TVC Reading / Writing Extension Memory ($C000 - $DFFF, 8 KB)
     if ((gpios & (1u << PIN_EXPn)) == 0) {
         uint16_t addr = (uint16_t)((gpios >> PIN_A0) & 0x1FFF);
         if ((gpios & (1u << PIN_RD)) == 0) {
@@ -297,6 +282,10 @@ void core1_video_entry(void) {
     bool overlay_active = false;
 
     while (1) {
+        if (gpio_get(PIN_RESET) == 0) {
+            watchdog_reboot(0, 0, 0);
+        }
+
         if (video_mode == 0) {
             // Mode 0: TVC native display active, overlay disabled
             if (overlay_active) {
@@ -425,7 +414,6 @@ int main(void) {
     irq_set_exclusive_handler(IO_IRQ_BANK0, irq_handler_bus);
     gpio_set_irq_enabled(PIN_EXPn, GPIO_IRQ_EDGE_FALL, true);
     gpio_set_irq_enabled(PIN_SLOTn, GPIO_IRQ_EDGE_FALL, true);
-    gpio_set_irq_enabled(PIN_RESET, GPIO_IRQ_EDGE_FALL, true);
     irq_set_priority(IO_IRQ_BANK0, 0x00);
     irq_set_enabled(IO_IRQ_BANK0, true);
 
@@ -471,9 +459,17 @@ int main(void) {
 
     // 10. Core 0 Main Loop: Spectrum Emulation Engine
     while (1) {
+        if (gpio_get(PIN_RESET) == 0) {
+            watchdog_reboot(0, 0, 0);
+        }
+
         if (emu_running) {
-            // Wait for 50 Hz VSYNC trigger from Core 1
+            // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host
             while (!core0_vsync_trigger && emu_running) {
+                usb_host_poll();
+                if (gpio_get(PIN_RESET) == 0) {
+                    watchdog_reboot(0, 0, 0);
+                }
                 tight_loop_contents();
             }
             core0_vsync_trigger = false;
@@ -514,6 +510,8 @@ int main(void) {
             if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
                 dma_channel_abort(AUDIO_DMA_CHAN);
             }
+            // Keep USB Host active even when not in game (e.g. while in TVC boot menu)
+            usb_host_poll();
             sleep_ms(1);
         }
     }
