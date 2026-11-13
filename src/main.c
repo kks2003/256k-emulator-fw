@@ -67,6 +67,20 @@
 #define AUDIO_TIMER_NUM         0
 
 static uint32_t audio_buffers[2][AUDIO_SAMPLES_PER_FRAME] __attribute__((aligned(4)));
+
+// Continuous playback: the DMA plays this ring forever (endless transfer,
+// read address ring); every TVC frame the 882 samples rendered in the
+// previous frame are copied ahead of the read position. The DMA timer rate
+// follows the TVC frame rate (50.08 Hz, not 50), so the ring never runs dry
+// or overflows: no restart (and no click) at every frame.
+#define AUDIO_RING_LEN    4096u                    // samples (16 kB, power of two)
+#define AUDIO_RING_BITS   14                       // log2 of the ring size in bytes
+#define AUDIO_RING_TARGET (2u * AUDIO_SAMPLES_PER_FRAME)   // buffered after a write (~40 ms)
+#define AUDIO_TIMER_DEN   7619                     // 336 MHz / 7619 = 44.1 kHz
+static uint32_t audio_ring[AUDIO_RING_LEN] __attribute__((aligned(AUDIO_RING_LEN * 4)));
+static uint32_t audio_ring_wpos;
+static bool audio_ring_running = false;
+static dma_channel_config audio_dma_cfg;
 static volatile uint8_t audio_play_buf_idx = 0;
 static volatile uint8_t audio_render_buf_idx = 1;
 static uint audio_pwm_slice;
@@ -235,25 +249,51 @@ static void init_sound_hardware(void) {
         audio_buffers[1][i] = silent_sample;
     }
 
-    // Configure DMA Timer 0 for 44,100 Hz at sys_clock 336 MHz
-    // 336,000,000 / 44,100 = 7619 cycles
-    dma_timer_set_fraction(AUDIO_TIMER_NUM, 1, 7619);
+    // DMA Timer 0: 44,100 Hz at sys_clock 336 MHz (fine-tuned at run time)
+    dma_timer_set_fraction(AUDIO_TIMER_NUM, 1, AUDIO_TIMER_DEN);
 
-    // Configure DMA Channel 1 for Audio output to PWM CC register
-    dma_channel_config audio_cfg = dma_channel_get_default_config(AUDIO_DMA_CHAN);
-    channel_config_set_read_increment(&audio_cfg, true);
-    channel_config_set_write_increment(&audio_cfg, false);
-    channel_config_set_dreq(&audio_cfg, dma_get_timer_dreq(AUDIO_TIMER_NUM));
-    channel_config_set_transfer_data_size(&audio_cfg, DMA_SIZE_32);
+    // Audio DMA: ring buffer -> PWM CC register, endless (see audio_ring)
+    audio_dma_cfg = dma_channel_get_default_config(AUDIO_DMA_CHAN);
+    channel_config_set_read_increment(&audio_dma_cfg, true);
+    channel_config_set_write_increment(&audio_dma_cfg, false);
+    channel_config_set_ring(&audio_dma_cfg, false, AUDIO_RING_BITS);
+    channel_config_set_dreq(&audio_dma_cfg, dma_get_timer_dreq(AUDIO_TIMER_NUM));
+    channel_config_set_transfer_data_size(&audio_dma_cfg, DMA_SIZE_32);
+}
 
-    dma_channel_configure(
-        AUDIO_DMA_CHAN,
-        &audio_cfg,
-        &pwm_hw->slice[audio_pwm_slice].cc,
-        audio_buffers[0],
-        AUDIO_SAMPLES_PER_FRAME,
-        false
-    );
+static void audio_ring_start(void) {
+    for (uint32_t i = 0; i < AUDIO_RING_LEN; i++) audio_ring[i] = (128u << 16) | 128u;
+    audio_ring_wpos = AUDIO_RING_TARGET - AUDIO_SAMPLES_PER_FRAME;   // silence ahead
+    dma_timer_set_fraction(AUDIO_TIMER_NUM, 1, AUDIO_TIMER_DEN);
+    dma_channel_configure(AUDIO_DMA_CHAN, &audio_dma_cfg, &pwm_hw->slice[audio_pwm_slice].cc,
+                          audio_ring, dma_encode_endless_transfer_count(), true);
+    audio_ring_running = true;
+}
+
+static inline uint32_t audio_ring_rpos(void) {
+    return (uint32_t)(dma_hw->ch[AUDIO_DMA_CHAN].read_addr - (uintptr_t)audio_ring) / 4u & (AUDIO_RING_LEN - 1);
+}
+
+// Queue one TVC frame (882 samples) and steer the playback rate
+static void audio_ring_push(const uint32_t *frame) {
+    if (!audio_ring_running) audio_ring_start();
+    uint32_t r = audio_ring_rpos();
+    uint32_t fill = (audio_ring_wpos - r) & (AUDIO_RING_LEN - 1);
+    if (fill < AUDIO_SAMPLES_PER_FRAME / 2 || fill > AUDIO_RING_LEN - 2 * AUDIO_SAMPLES_PER_FRAME) {
+        // ran dry or too far ahead (start, a long pause): jump back on track
+        audio_ring_wpos = (r + AUDIO_RING_TARGET - AUDIO_SAMPLES_PER_FRAME) & (AUDIO_RING_LEN - 1);
+        fill = AUDIO_RING_TARGET - AUDIO_SAMPLES_PER_FRAME;
+    }
+    for (uint32_t i = 0; i < AUDIO_SAMPLES_PER_FRAME; i++) {
+        audio_ring[(audio_ring_wpos + i) & (AUDIO_RING_LEN - 1)] = frame[i];
+    }
+    audio_ring_wpos = (audio_ring_wpos + AUDIO_SAMPLES_PER_FRAME) & (AUDIO_RING_LEN - 1);
+    fill += AUDIO_SAMPLES_PER_FRAME;
+    // more buffered than the target: play a little faster (smaller divider)
+    int32_t den = AUDIO_TIMER_DEN - ((int32_t)fill - (int32_t)AUDIO_RING_TARGET) / 16;
+    if (den < AUDIO_TIMER_DEN - 60) den = AUDIO_TIMER_DEN - 60;     // within +-0.8 %
+    if (den > AUDIO_TIMER_DEN + 60) den = AUDIO_TIMER_DEN + 60;
+    dma_timer_set_fraction(AUDIO_TIMER_NUM, 1, (uint16_t)den);
 }
 
 // -----------------------------------------------------------------------------
@@ -379,6 +419,7 @@ static void stop_audio(void) {
     if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
         dma_channel_abort(AUDIO_DMA_CHAN);
     }
+    audio_ring_running = false;
     pwm_set_gpio_level(PIN_SOUND_LO, 128);
     pwm_set_gpio_level(PIN_SOUND_HI, 128);
 }
@@ -684,11 +725,8 @@ int main(void) {
 
             if (!emu_running) continue;
 
-            // Start playing audio buffer prepared during previous frame via DMA
-            if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
-                dma_channel_abort(AUDIO_DMA_CHAN);
-            }
-            dma_channel_set_read_addr(AUDIO_DMA_CHAN, audio_buffers[audio_play_buf_idx], true);
+            // Queue the audio rendered during the previous frame (continuous playback)
+            audio_ring_push(audio_buffers[audio_play_buf_idx]);
 
             // Swap audio buffers
             uint8_t cur_audio_render = audio_render_buf_idx;
