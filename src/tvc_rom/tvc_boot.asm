@@ -296,7 +296,7 @@ show_menu:
 ; Ujraindulas kozben a kartya nem valaszol, ezert a varakozas es a TVC hideg
 ; RESET-je a TVC sajat RAM-jabol (U1, $4000) fut, nem a kartya ROM-jabol.
 FW_SWITCH_RAM               equ $4000
-CMD_BOOT_ORIGINAL           equ $10    ; REG_EMU_COMMAND: 2. firmware inditasa
+CMD_BOOT_ORIGINAL           equ $11    ; REG_EMU_COMMAND $10 + slot: az 1. slot (eredeti firmware) inditasa
 COLD_FLAG                   equ $0B22  ; $FF: hideg RESET kell (TVC ROM lista)
 
 boot_original_fw:
@@ -538,7 +538,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.6.2\r\n"
+	db " TVC256k MULTI-EMU v0.6.3\r\n"
 	db " ========================\r\n\r\n"
 	db " [1] ZX Spectrum 48K\r\n"
 	db " [2] Spectrum USB Commander\r\n"

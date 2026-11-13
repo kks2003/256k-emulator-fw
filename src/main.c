@@ -445,7 +445,8 @@ static void process_emu_command(void) {
             emu_running = true;
             break;
         default:
-            if (cmd >= EMU_CMD_BOOT_SLOT_BASE && cmd < EMU_CMD_BOOT_SLOT_BASE + FW_SLOT_COUNT) {
+            if (cmd > EMU_CMD_BOOT_SLOT_BASE && cmd < EMU_CMD_BOOT_SLOT_BASE + FW_SLOT_COUNT) {
+                // (slot 0 is this firmware itself: nothing to switch to)
                 // Switch to another firmware image (e.g. the original TVC256k++
                 // firmware). The TVC waits in its own RAM meanwhile, then does
                 // a cold reset so the new firmware's card init runs.

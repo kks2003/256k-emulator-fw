@@ -25,14 +25,17 @@ static void audio_write(const uint16_t addr, const uint8_t val) { minigb_apu_aud
 static audio_sample_t apu_frame[APU_FRAME_MAX];
 static uint32_t audio_fifo[AUDIO_FIFO_LEN];    // packed 8-bit PWM levels (L << 16) | R
 static uint32_t fifo_wr, fifo_rd;
-static uint32_t last_sample = (128u << 16) | 128u;
+static uint32_t last_sample = (128u << 16);  // DAC mid level (0x8000)
 
-static inline uint32_t pwm_level(int32_t s) {
-    // APU output: 4 channels of +-VOL_INIT_MAX (= 32767 / 8) mixed
-    int32_t v = (s >> 7) + 128;
+// The card's two sound pins form ONE 16-bit DAC (as in the original
+// TVC256k++ firmware): PWM channel A (GPIO46) = low byte, B (GPIO47) = high
+// byte, packed as (high << 16) | low. Left + right are mixed to mono.
+static inline uint32_t dac16(int32_t l, int32_t r) {
+    // APU output per side: 4 channels of +-VOL_INIT_MAX (= 32767 / 8)
+    int32_t v = l + r + 32768;
     if (v < 0) v = 0;
-    if (v > 255) v = 255;
-    return (uint32_t)v;
+    if (v > 65535) v = 65535;
+    return ((uint32_t)(v >> 8) << 16) | ((uint32_t)v & 0xFF);
 }
 
 static void audio_push_gb_frame(void) {
@@ -40,8 +43,7 @@ static void audio_push_gb_frame(void) {
     minigb_apu_audio_callback(&apu, apu_frame);
     for (unsigned i = 0; i < AUDIO_SAMPLES; i++) {
         if (fifo_wr - fifo_rd >= AUDIO_FIFO_LEN) break;   // full: drop
-        audio_fifo[fifo_wr++ & (AUDIO_FIFO_LEN - 1)] =
-            (pwm_level(apu_frame[2 * i]) << 16) | pwm_level(apu_frame[2 * i + 1]);
+        audio_fifo[fifo_wr++ & (AUDIO_FIFO_LEN - 1)] = dac16(apu_frame[2 * i], apu_frame[2 * i + 1]);
     }
 }
 
@@ -76,7 +78,6 @@ static uint8_t *rom;       // cached XIP alias of the PSRAM
 static uint8_t *cart_ram;
 static size_t cart_ram_size;
 static uint8_t *draw_fb;   // framebuffer of the frame being emulated
-static int frame_acc = 0;  // 50 Hz -> 59.73 Hz frame pacing
 static bool lock_latched = true;
 
 // -----------------------------------------------------------------------------
@@ -160,9 +161,8 @@ const char *gameboy_start(size_t rom_size) {
     gb_init_lcd(&gb, gb_lcd_draw_line);
     minigb_apu_audio_init(&apu);
     fifo_wr = fifo_rd = 0;
-    last_sample = (128u << 16) | 128u;
+    last_sample = (128u << 16);
     gb.direct.joypad = 0xFF; // all released (active low)
-    frame_acc = 0;
     lock_latched = true;     // the key that started us may still be held
     rom_loaded = true;
     return NULL;
@@ -195,6 +195,7 @@ void gameboy_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_
         if (!lock_latched) {
             lock_latched = true;
             commander_open_mode(COMMANDER_MODE_GAMEBOY);
+            if (audio_buf) for (int i = 0; i < TVC_AUDIO_SAMPLES; i++) audio_buf[i] = (128u << 16);
             return;
         }
     } else {
@@ -203,22 +204,24 @@ void gameboy_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_
 
     if (!rom_loaded) {
         commander_open_mode(COMMANDER_MODE_GAMEBOY);
+        audio_pop_tvc_frame(NULL);
+        if (audio_buf) for (int i = 0; i < TVC_AUDIO_SAMPLES; i++) audio_buf[i] = (128u << 16);
         return;
     }
 
     update_joypad(tvc_matrix);
 
-    // The Game Boy runs at 59.73 Hz, the TVC at 50 Hz: 1 or 2 GB frames per
-    // TVC frame. Every GB frame is drawn; the last one is shown.
+    // The Game Boy runs at 59.73 Hz, the TVC at 50 Hz. The sound sets the
+    // pace: run Game Boy frames (1 or 2) until this TVC frame's 882 samples
+    // plus one Game Boy frame of reserve are buffered, so the audio never runs
+    // dry and the game runs at its real speed. Every GB frame is drawn; the
+    // last one is shown.
     draw_fb = fb;
-    frame_acc += 5973;
     int frames = 0;
-    while (frame_acc >= 5000 && frames < 2 && rom_loaded) {
-        frame_acc -= 5000;
+    while (fifo_wr - fifo_rd < (uint32_t)(TVC_AUDIO_SAMPLES + AUDIO_SAMPLES) && frames < 3 && rom_loaded) {
         gb_run_frame(&gb);
         audio_push_gb_frame();
         frames++;
     }
-    if (frame_acc > 5000) frame_acc = 0; // fell behind: don't try to catch up
     audio_pop_tvc_frame(audio_buf);
 }
