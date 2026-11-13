@@ -70,9 +70,10 @@ INK_TEXT                    equ 1      ; feher
 INK_HILITE                  equ 0      ; sotetkek betu ...
 PAPER_HILITE                equ 2      ; ... sarga alapon
 INK_TITLE                   equ 3      ; cian
-KEY_UP                      equ $05
-KEY_DOWN                    equ $18
+KEY_UP                      equ $05    ; kurzor / botkormany fel (2. botkormany: $E5)
+KEY_DOWN                    equ $18    ; le (2. botkormany: $F8)
 KEY_ENTER                   equ $0D
+KEY_FIRE                    equ $06    ; botkormany tuz (ep128web-ben merve; 2. botkormany: $E6)
 KEY_ESC                     equ $1B
 
 ; ------------------------------------------------------------------------------
@@ -333,6 +334,12 @@ show_menu:
 	rst $30                    ; billentyu (botkormany is: fel/le/tuz)
 	db F_KBDCHIN
 	ld a, c
+	cp $E0                     ; kulso (2.) botkormany: a belso kodja + $E0
+	jr c, .not_joy2
+	and $1F
+.not_joy2:
+	cp KEY_FIRE
+	jr z, menu_select
 	cp KEY_UP
 	jr z, .menu_up
 	cp KEY_DOWN
@@ -787,7 +794,7 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 2, INK_TITLE, "TVC256k++  MULTI-EMULATOR", 0
-	db 2, 3, INK_TEXT,  "v0.11.0     USB / pendrive", 0
+	db 2, 3, INK_TEXT,  "v0.11.1     USB / pendrive", 0
 	db 2, 4, INK_TITLE, "==============================", 0
 	db 2, 18, INK_TITLE, "==============================", 0
 	db 2, 19, INK_TEXT, "FEL/LE: lep  ENTER/TUZ: indit", 0

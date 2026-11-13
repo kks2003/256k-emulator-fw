@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.11.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.11.1`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -208,6 +208,12 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | B / ESC | vissza a TVC BASIC-be |
 
 A menü a legutóbb választott ponton nyílik meg újra.
+
+A menü a valódi TVC ROM alatt is tesztelhető az [Ep128web](https://kks2003.github.io/Ep128web/) emulátorban (RAM-ba fordítva, `X=USR(...)`-val indítva):
+
+```bash
+node tools/test_menu_ep128web.js ep128emu_roms-2.0.11.bin '[{"key":"ArrowDown"},{"key":"Joy1Fire"}]' menu_
+```
 
 ### Több firmware a kártyán
 
