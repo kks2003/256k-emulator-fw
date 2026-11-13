@@ -51,6 +51,8 @@ add_executable(256k-emulator-fw
     src/sn76489.c
     src/tms9918.c
     src/sg1000/sg1000.c
+    src/sms/sms.c
+    src/sms/sms_vdp.c
     src/coleco/coleco.c
     src/msx/msx.c
     src/sysrom.c
@@ -62,7 +64,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.12.0")
+pico_set_program_version(256k-emulator-fw "0.13.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 

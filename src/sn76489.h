@@ -24,10 +24,13 @@ typedef struct {
     int8_t out[3];          // +1 / -1
     uint16_t lfsr;
     uint8_t noise_out;
+    uint8_t sega;           // Sega (SMS / Game Gear) noise: 16-bit register, taps 0 and 3
 } sn76489_t;
 
 void sn76489_init(sn76489_t *sn, uint32_t clock, int cpu_cycles_per_frame);
 void sn76489_write(sn76489_t *sn, uint8_t val, int cycle, int16_t *buf);
+// Sega Master System / Game Gear variant (call after sn76489_init)
+void sn76489_set_sega(sn76489_t *sn);
 void sn76489_end_frame(sn76489_t *sn, int16_t *buf);
 
 #endif // SN76489_H

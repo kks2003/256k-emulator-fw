@@ -60,9 +60,9 @@ PAPER_VAR                   equ $0B4E
 BORDER_VAR                  equ $0B4F
 
 ; Menu kinezet
-MENU_ITEMS                  equ 11
+MENU_ITEMS                  equ 13
 MENU_ENTRY                  equ 5      ; gyorsgomb + kezelo + szoveg
-MENU_ROW0                   equ 6
+MENU_ROW0                   equ 5
 MENU_COL                    equ 2
 MSG_ROW                     equ 22
 MENU_BORDER                 equ $02    ; sotetkek keret
@@ -670,6 +670,14 @@ start_msx:
 	ld a, 11                   ; MSX1 (C-BIOS, cartridge a pendrive-rol)
 	jr launch_emu
 
+start_sms:
+	ld a, 12                   ; Sega Master System (cartridge a pendrive-rol)
+	jr launch_emu
+
+start_gg:
+	ld a, 13                   ; Sega Game Gear (cartridge a pendrive-rol)
+	jr launch_emu
+
 launch_emu:
 	ld (launch_cmd), a
 	; Megszakitasok tiltasa az emulacio alatt (a TVC OS ne zavarja a matrixot)
@@ -815,12 +823,12 @@ menu_palette:
 
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
-	db 2, 2, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 3, INK_TEXT,  "v0.12.0     USB / pendrive", 0
-	db 2, 4, INK_TITLE, "==============================", 0
-	db 2, 18, INK_TITLE, "==============================", 0
-	db 2, 19, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
-	db 2, 20, INK_TEXT, "Gyorsgomb: 1-9, M   ESC: BASIC", 0
+	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
+	db 2, 2, INK_TEXT,  "v0.13.0     USB / pendrive", 0
+	db 2, 3, INK_TITLE, "==============================", 0
+	db 2, 19, INK_TITLE, "==============================", 0
+	db 2, 20, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
+	db 2, 21, INK_TEXT, "Gomb: 1-9,M,S,G   ESC: BASIC", 0
 	db 0
 
 ; Menupontok: gyorsgomb, kezelo, szoveg (24 karakterre kitoltve)
@@ -855,6 +863,12 @@ menu_table:
 	db 'M'
 	dw start_msx
 	dw txt_msx
+	db 'S'
+	dw start_sms
+	dw txt_sms
+	db 'G'
+	dw start_gg
+	dw txt_gg
 	db 'B'
 	dw menu_exit
 	dw txt_basic
@@ -869,6 +883,8 @@ txt_ht1080z:   db "HT-1080Z                ", 0
 txt_sg1000:    db "Sega SG-1000            ", 0
 txt_coleco:    db "ColecoVision            ", 0
 txt_msx:       db "MSX1 (C-BIOS)           ", 0
+txt_sms:       db "Sega Master System      ", 0
+txt_gg:        db "Sega Game Gear          ", 0
 txt_basic:     db "Vissza a TVC BASIC-be   ", 0
 
 msg_confirm_orig:

@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.12.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.13.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -130,6 +130,13 @@ Európai (50 Hz-es) MSX1 a szabad **C-BIOS** 0.29a rendszerrel (BSD jellegű lic
 - **Cartridge:** `.ROM` / `.MX1` a USB Commanderből (LOCK), legfeljebb 512 kB (a PSRAM-ban marad). Sima 8–64 kB-os ROM-ok és a Konami, Konami SCC (SCC hang nélkül), ASCII8, ASCII16 MegaROM-ok; a bankváltó típusát a firmware a ROM kódjából találja ki (mint az openMSX).
 - **Irányítás:** billentyűk felirat szerint, DEL = BS, ALT = GRAPH, **Ö Ü Ó Ő Ú = F1…F5**, `^` = STOP, Í = TAB; a botkormány az MSX 1. joystickja és a kurzorbillentyűk, FIRE / É = A gomb (és SPACE), ACC / Á = B gomb.
 
+### 🕹️ Sega Master System / Game Gear (menü [S] / [G])
+
+Sega Master System (európai, PAL 50 Hz) és Game Gear: Z80, „mode 4” VDP (4 bites csempék, 64 sprite, görgetés, sor-megszakítás), SN76489 hang a Sega-féle zajgenerátorral, 8 kB RAM, Sega bankváltó (legfeljebb 32 kB cartridge RAM, mentés nélkül) és Codemasters bankváltó. BIOS nem kell. A cartridge-et (`.SMS` / `.GG`, legfeljebb 512 kB) a USB Commander tölti be (LOCK), a PSRAM-ban marad.
+- A színeket (SMS: 64, Game Gear: 4096) a TVC 16 színéből a legközelebbivel mutatja. A Game Gear 160×144-es képe középen van.
+- **Irányítás:** botkormány (beépített / külső 2) = 1. / 2. kontroller, FIRE / É = 1. gomb, ACC / Á = 2. gomb, RETURN = PAUSE (SMS) / START (Game Gear), LOCK = cartridge választó.
+- A régi SG-1000 játékok (TMS9918 módok) az SG-1000 emulátoron futnak (menü [8]).
+
 ### 🎮 Game Boy (menü [5], kísérleti)
 
 A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
@@ -207,6 +214,8 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | 8 | Sega SG-1000 |
 | 9 | ColecoVision |
 | M | MSX1 (C-BIOS) |
+| S | Sega Master System |
+| G | Sega Game Gear |
 | B / ESC | vissza a TVC BASIC-be |
 
 A menü a legutóbb választott ponton nyílik meg újra. Az eredeti firmware-re váltás kérdésére `I` vagy RETURN = igen.

@@ -1,6 +1,7 @@
 // SN76489A: register writes as in the TI data sheet (latch byte 1rrr dddd,
 // data byte 0-dddddd), 15-bit noise shift register with white-noise taps on
-// bits 0 and 1 (as MAME's sn76489a configuration).
+// bits 0 and 1 (as MAME's sn76489a configuration). Sega variant (SMS / Game
+// Gear, as MAME's segapsg): 16-bit register, white-noise taps on bits 0 and 3.
 
 #include "sn76489.h"
 #include <string.h>
@@ -20,7 +21,22 @@ void sn76489_init(sn76489_t *sn, uint32_t clock, int cpu_cycles_per_frame) {
     sn->lfsr = 0x4000;
 }
 
+static inline uint16_t lfsr_reset(const sn76489_t *sn) {
+    return sn->sega ? 0x8000 : 0x4000;
+}
+
+void sn76489_set_sega(sn76489_t *sn) {
+    sn->sega = 1;
+    sn->lfsr = lfsr_reset(sn);
+}
+
 static inline void noise_shift(sn76489_t *sn) {
+    if (sn->sega) {
+        uint16_t fb = (sn->noise_ctrl & 4) ? ((sn->lfsr ^ (sn->lfsr >> 3)) & 1) : (sn->lfsr & 1);
+        sn->lfsr = (uint16_t)((sn->lfsr >> 1) | (fb << 15));
+        sn->noise_out = sn->lfsr & 1;
+        return;
+    }
     uint16_t fb = (sn->noise_ctrl & 4) ? ((sn->lfsr ^ (sn->lfsr >> 1)) & 1) : (sn->lfsr & 1);
     sn->lfsr = (uint16_t)((sn->lfsr >> 1) | (fb << 14));
     sn->noise_out = sn->lfsr & 1;
@@ -70,7 +86,7 @@ void sn76489_write(sn76489_t *sn, uint8_t val, int cycle, int16_t *buf) {
             sn->period[ch] = (uint16_t)((sn->period[ch] & 0x3F0) | (val & 0x0F));
         } else {
             sn->noise_ctrl = val & 0x07;
-            sn->lfsr = 0x4000;
+            sn->lfsr = lfsr_reset(sn);
         }
     } else {
         uint8_t ch = sn->latch >> 1;
@@ -80,7 +96,7 @@ void sn76489_write(sn76489_t *sn, uint8_t val, int cycle, int16_t *buf) {
             sn->period[ch] = (uint16_t)((sn->period[ch] & 0x00F) | ((val & 0x3F) << 4));
         } else {
             sn->noise_ctrl = val & 0x07;
-            sn->lfsr = 0x4000;
+            sn->lfsr = lfsr_reset(sn);
         }
     }
 }

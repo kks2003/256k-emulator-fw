@@ -22,6 +22,7 @@
 #include "sg1000/sg1000.h"
 #include "coleco/coleco.h"
 #include "msx/msx.h"
+#include "sms/sms.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -114,7 +115,7 @@ static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
 static volatile uint8_t fw_slots_valid = 0;
 
 // Which emulator runs while emu_running (Core 0 only)
-typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX } emu_kind_t;
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS } emu_kind_t;
 static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
@@ -444,6 +445,15 @@ static void process_emu_command(void) {
             msx_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
             emu_running = true;
             break;
+        case 12: // Sega Master System (cartridge from the pendrive)
+        case 13: // Sega Game Gear
+            emu_kind = EMU_KIND_SMS;
+            commander_close();
+            if (sms_start(cmd == 13, tvc_overlay_fb[0], tvc_overlay_fb[1]) != NULL) {
+                commander_open_mode(cmd == 13 ? COMMANDER_MODE_GG : COMMANDER_MODE_SMS);
+            }
+            emu_running = true;
+            break;
         case 9: // Sega SG-1000 (cartridge from the pendrive)
             emu_kind = EMU_KIND_SG1000;
             commander_close();
@@ -697,7 +707,7 @@ int main(void) {
                     commander_render(tvc_overlay_fb[fb_render_idx]);
                 } else if (emu_kind == EMU_KIND_PRIMO || emu_kind == EMU_KIND_HT1080Z ||
                            emu_kind == EMU_KIND_SG1000 || emu_kind == EMU_KIND_COLECO ||
-                           emu_kind == EMU_KIND_MSX) {
+                           emu_kind == EMU_KIND_MSX || emu_kind == EMU_KIND_SMS) {
                     // Commander closed: clear its leftovers in the border
                     memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
                     memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
@@ -706,6 +716,10 @@ int main(void) {
                 primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                     audio_buffers[audio_render_buf_idx],
                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_SMS) {
+                sms_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                  audio_buffers[audio_render_buf_idx],
+                                  (const uint8_t *)tvc_kbd_matrix);
             } else if (emu_kind == EMU_KIND_MSX) {
                 msx_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                   audio_buffers[audio_render_buf_idx],

@@ -23,7 +23,9 @@ void commander_toggle(void);
 #define COMMANDER_MODE_SG1000   4 // .SG cartridges
 #define COMMANDER_MODE_COLECO   5 // .COL cartridges
 #define COMMANDER_MODE_MSX      6 // .ROM / .MX1 cartridges (kept in PSRAM)
-#define COMMANDER_MODE_COUNT    7
+#define COMMANDER_MODE_SMS      7 // .SMS cartridges (kept in PSRAM)
+#define COMMANDER_MODE_GG       8 // .GG cartridges (kept in PSRAM)
+#define COMMANDER_MODE_COUNT    9
 void commander_open_mode(int mode);
 int commander_mode(void);
 
