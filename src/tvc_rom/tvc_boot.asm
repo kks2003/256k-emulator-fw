@@ -8,11 +8,9 @@
 ; A TVC bekapcsolas utan a TVC BASIC promptba erkezik.
 ; A felhasznalo az "EXT n" (ahol n a slot 0..3) parancssal hozza elo a menut.
 ;
-; Menu opciok:
-;   [1] Sinclair ZX Spectrum 48K inditasa (16-szin grafikus overlay)
-;   [2] Visszateres a TVC BASIC-be
-;
-; Spectrum kozben ALT+ESC visszalep a menube!
+; Menu: fel/le (kurzor vagy botkormany) lepes, ENTER / tuz / SPACE inditas,
+; gyorsgombok 1-9, M, B; ESC: vissza a BASIC-be. Az elso pont az eredeti
+; 256k++ firmware. Az emulatorokbol ALT+ESC lep vissza a menube.
 ; ==============================================================================
 
 	org $C000
@@ -32,6 +30,7 @@ void_ret:
 REG_SYS_COMMAND             equ $00
 REG_SCREEN_VIDEOMODE        equ $A0
 REG_EMU_COMMAND             equ $D0     ; 0: Stop, 1: Run ZX Spectrum, 2: Reset
+REG_FW_SLOTS                equ $D8     ; olvasas: n. bit = az n. firmware-slot ervenyes
 REG_EMU_KBD_BASE            equ $E0     ; $E0..$E9: TVC matrix sorok (0..9) közvetlen regiszterei
 
 PORT02_SHADOW               equ $0003
@@ -46,7 +45,56 @@ ext_vector_addr             equ CARD_RAM_BASE + 4   ; 2 byte: TVC OS EXT vektor 
 jump_code_addr              equ CARD_RAM_BASE + 6   ; 2 byte: IX+$10 cime
 orig_isr                    equ CARD_RAM_BASE + 8   ; 3 byte: eredeti $0038 ISR
 filehandle_save             equ CARD_RAM_BASE + 12  ; 6 byte: atmeneti tarolo ISR-hez
-launch_cmd                  equ CARD_RAM_BASE + 18  ; 1 byte: 1=BASIC, 2=Dizzy, 3=Diag
+launch_cmd                  equ CARD_RAM_BASE + 18  ; 1 byte: REG_EMU_COMMAND (1=Spectrum, 4=Commander, 5=Game Boy)
+menu_sel                    equ CARD_RAM_BASE + 19  ; 1 byte: kivalasztott menupont
+saved_border                equ CARD_RAM_BASE + 20  ; 1 byte: a BASIC keretszine
+
+; TVC OS rendszerhivasok (RST 30h) es rendszervaltozok
+F_EDCHOUT                   equ $21    ; editor karakter-kiiras (C)
+F_CPOS                      equ $23    ; kurzor: B = oszlop, C = sor (1-tol)
+F_VMODE                     equ $04    ; C = 0/1/2: 2/4/16 szinu mod, CLS
+F_PAL                       equ $0C    ; DE -> 4 paletta-kod
+F_KBDCHIN                   equ $91    ; billentyu varas, C = kod
+INK_VAR                     equ $0B4D
+PAPER_VAR                   equ $0B4E
+BORDER_VAR                  equ $0B4F
+
+; Menu kinezet
+MENU_ITEMS                  equ 15
+MENU_ENTRY                  equ 5      ; gyorsgomb + kezelo + szoveg
+MENU_ROW0                   equ 4
+MENU_COL                    equ 2
+MSG_ROW                     equ 22
+MENU_BORDER                 equ $02    ; sotetkek keret
+INK_TEXT                    equ 1      ; feher
+INK_HILITE                  equ 0      ; sotetkek betu ...
+PAPER_HILITE                equ 2      ; ... sarga alapon
+INK_TITLE                   equ 3      ; cian
+KEY_UP                      equ $05    ; kurzor / botkormany fel (2. botkormany: $E5)
+KEY_DOWN                    equ $18    ; le (2. botkormany: $F8)
+KEY_ENTER                   equ $0D
+KEY_FIRE                    equ $06    ; botkormany tuz (ep128web-ben merve; 2. botkormany: $E6)
+KEY_ESC                     equ $1B
+
+; TVC ekezetes betuk (karakterkeszlet 80H..88H nagy, 90H..98H kis betuk)
+A_ equ $80
+E_ equ $81
+I_ equ $82
+O_ equ $83
+OE_ equ $84
+OEE_ equ $85
+U_ equ $86
+UE_ equ $87
+UU_ equ $88
+a_ equ $90
+e_ equ $91
+i_ equ $92
+o_ equ $93
+oe_ equ $94
+oee_ equ $95
+u_ equ $96
+ue_ equ $97
+uu_ equ $98
 
 ; ------------------------------------------------------------------------------
 ; TVC KARTYA INICIALIZALAS (COLD BOOT KOR FUT LE)
@@ -73,6 +121,16 @@ init:
 	xor a                      ; Mode 0
 	out (c), a
 	dec c
+
+	; Meleg reset (RESET gomb) eseten ($0B21 = $FF) NEM telepitjuk ujra az
+	; EXT hookot (ugyanigy, mint az eredeti TVC256k++ firmware):
+	; - a page 0 RAM-ban levo ugrokod es az EXT vektor megmarad,
+	; - a TVC OS meleg resetkor nem nullazza az EXT vektort, igy az ideiglenes
+	;   ISR ($0038) soha nem allna vissza, es elnyelne minden megszakitast
+	;   (billentyuzet halott, a gep "lefagy").
+	ld a, ($0B21)
+	inc a
+	ret z
 
 	; Beallitjuk az EXT vektort a TVC-ben
 	call setup_ext
@@ -230,6 +288,8 @@ ext_code:
 	ld (PORT03_SHADOW), a
 	ld a, $F0
 	ld (PORT02_SHADOW), a
+	ld a, (BORDER_VAR)
+	ld (saved_border), a
 	ei
 
 	call show_menu             ; Megnyitjuk a menut
@@ -241,39 +301,335 @@ ext_code:
 ; TVC SZÖVEGES MENÜ
 ; ------------------------------------------------------------------------------
 show_menu:
-	ld hl, msg_menu
+	; 4 szinu mod (32 oszlop x 24 sor), torolt kepernyo, sajat paletta
+	ld c, 1
+	rst $30
+	db F_VMODE
+	ld de, menu_palette
+	rst $30
+	db F_PAL
+	ld a, MENU_BORDER
+	ld (BORDER_VAR), a
+	call ink_normal
+
+	; Fejlec es lablec
+	ld hl, menu_static
+.static_loop:
+	ld b, (hl)                 ; oszlop (0 = vege)
+	inc hl
+	xor a
+	cp b
+	jr z, .static_done
+	ld c, (hl)                 ; sor
+	inc hl
+	ld a, (hl)                 ; szin (INK)
+	inc hl
+	ld (INK_VAR), a
+	rst $30
+	db F_CPOS                  ; HL megmarad
 	call print_cstring
+	inc hl                     ; a lezaro 0 utan
+	jr .static_loop
+.static_done:
+	call ink_normal
+
+	; Ervenyes kivalasztas (a kartya RAM-ja bekapcsolaskor barmi lehet)
+	ld a, (menu_sel)
+	cp MENU_ITEMS
+	jr c, .sel_ok
+	xor a
+	ld (menu_sel), a
+.sel_ok:
+	; Az osszes menupont kirajzolasa
+	xor a
+.draw_all:
+	push af
+	call draw_item
+	pop af
+	inc a
+	cp MENU_ITEMS
+	jr c, .draw_all
 
 .menu_loop:
-	; Karakter olvasasa a TVC OS-tol (RST 30h / $91)
-	rst $30
-	db $91
+	rst $30                    ; billentyu (botkormany is: fel/le/tuz)
+	db F_KBDCHIN
 	ld a, c
+	cp $E0                     ; kulso (2.) botkormany: a belso kodja + $E0
+	jr c, .not_joy2
+	and $1F
+.not_joy2:
+	cp KEY_FIRE
+	jr z, menu_select
+	cp KEY_UP
+	jr z, .menu_up
+	cp KEY_DOWN
+	jr z, .menu_down
+	cp KEY_ENTER
+	jr z, menu_select
+	cp KEY_ESC
+	jp z, menu_exit
+	cp ' '
+	jr z, menu_select
 
-	cp '1'
-	jp z, start_spectrum_basic
+	; Gyorsgomb: kisbetu -> nagybetu, kereses a tablazatban
+	cp 'a'
+	jr c, .find_key
+	cp 'z' + 1
+	jr nc, .find_key
+	sub $20
+.find_key:
+	ld e, a
+	ld hl, menu_table
+	ld b, 0                    ; B = index
+.find_loop:
+	ld a, (hl)
+	cp e
+	jr z, .key_found
+	ld a, l
+	add a, MENU_ENTRY
+	ld l, a
+	jr nc, .find_next
+	inc h
+.find_next:
+	inc b
+	ld a, b
+	cp MENU_ITEMS
+	jr c, .find_loop
+	jr .menu_loop
+.key_found:
+	ld a, b
+	call menu_move
+	jr menu_select
 
-	cp '2'
-	jp z, start_spectrum_dizzy
-
-	cp '3'
-	jp z, start_spectrum_diag
-
-	cp '4'
-	jp z, start_spectrum_commander
-
-	cp '5'
-	jr z, .exit_menu
-
-	cp $1B                     ; ESC
-	jr z, .exit_menu
-
+.menu_up:
+	ld a, (menu_sel)
+	or a
+	jr nz, .up_dec
+	ld a, MENU_ITEMS
+.up_dec:
+	dec a
+	call menu_move
 	jr .menu_loop
 
-.exit_menu:
+.menu_down:
+	ld a, (menu_sel)
+	inc a
+	cp MENU_ITEMS
+	jr c, .down_ok
+	xor a
+.down_ok:
+	call menu_move
+	jr .menu_loop
+
+; A kivalasztott menupont inditasa (a kezelok JP-vel ternek vissza show_menu-re)
+menu_select:
+	ld a, (menu_sel)
+	call menu_entry            ; HL = tablazat-bejegyzes
+	inc hl
+	ld e, (hl)
+	inc hl
+	ld d, (hl)
+	ex de, hl
+	jp (hl)
+
+; A = uj kivalasztas: a regi es az uj sor ujrarajzolasa
+menu_move:
+	ld b, a
+	ld a, (menu_sel)
+	cp b
+	ret z
+	ld c, a                    ; C = regi
+	ld a, b
+	ld (menu_sel), a
+	ld a, c
+	call draw_item             ; regi sor (mar normal)
+	ld a, (menu_sel)
+	jp draw_item               ; uj sor (kiemelt)
+
+; HL = menu_table + A * MENU_ENTRY
+menu_entry:
+	ld hl, menu_table
+	ld de, MENU_ENTRY
+	or a
+	ret z
+.me_loop:
+	add hl, de
+	dec a
+	jr nz, .me_loop
+	ret
+
+; A = index: egy menusor kirajzolasa (a kivalasztott inverz sav, "> " jellel)
+draw_item:
+	push af
+	add a, MENU_ROW0
+	ld c, a                    ; sor
+	ld b, MENU_COL             ; oszlop
+	rst $30
+	db F_CPOS
+	pop af
+	ld b, a
+	ld a, (menu_sel)
+	cp b
+	ld a, b
+	push af                    ; Z = kivalasztott
+	call menu_entry            ; HL = bejegyzes (gyorsgomb, kezelo, szoveg)
+	pop af
+	ld a, ' '
+	jr nz, .di_colors
+	ld a, INK_HILITE           ; kiemelt sav: sotet betu sarga alapon
+	ld (INK_VAR), a
+	ld a, PAPER_HILITE
+	ld (PAPER_VAR), a
+	ld a, '>'
+.di_colors:
+	call put_char              ; jelzo
+	ld a, ' '
+	call put_char
+	ld a, (hl)                 ; gyorsgomb
+	call put_char
+	ld a, ' '
+	call put_char
+	call put_char
+	inc hl
+	inc hl
+	inc hl
+	ld e, (hl)
+	inc hl
+	ld d, (hl)
+	ex de, hl
+	call print_cstring         ; a szovegek azonos hosszuak (szokozzel kitoltve)
+	; vissza a normal szinekre
+ink_normal:
+	ld a, INK_TEXT
+	ld (INK_VAR), a
+	xor a
+	ld (PAPER_VAR), a
+	ret
+
+; A = karakter kiirasa az editorral (HL megmarad)
+put_char:
+	push af
+	push bc
+	push de
+	ld c, a
+	rst $30
+	db F_EDCHOUT
+	pop de
+	pop bc
+	pop af
+	ret
+
+; HL = uzenet a menu alatti sorokba (MSG_ROW..)
+print_msg:
+	ld bc, MSG_ROW + 256 * 1
+	rst $30
+	db F_CPOS
+	jp print_cstring
+
+; Kilepes a BASIC-be: alap kepernyo (VMODE 1 = alap paletta), eredeti keretszin
+menu_exit:
+	ld c, 1
+	rst $30
+	db F_VMODE
+	ld a, (saved_border)
+	ld (BORDER_VAR), a
+	ld a, 1
+	ld (INK_VAR), a
+	xor a
+	ld (PAPER_VAR), a
 	ld hl, msg_exit
 	call print_cstring
 	ret
+
+; ------------------------------------------------------------------------------
+; ATVALTAS AZ EREDETI TVC256k++ FIRMWARE-RE (2. firmware a kartya flash-en)
+; ------------------------------------------------------------------------------
+; Az RP2350 ujraindul es az eredeti firmware-t inditja (kikapcsolasig az marad).
+; Ujraindulas kozben a kartya nem valaszol, ezert a varakozas es a TVC hideg
+; RESET-je a TVC sajat RAM-jabol (U1, $4000) fut, nem a kartya ROM-jabol.
+FW_SWITCH_RAM               equ $4000
+CMD_BOOT_ORIGINAL           equ $11    ; REG_EMU_COMMAND $10 + slot: az 1. slot (eredeti firmware) inditasa
+COLD_FLAG                   equ $0B22  ; $FF: hideg RESET kell (TVC ROM lista)
+
+boot_original_fw:
+	; Van-e ervenyes eredeti firmware (1. slot) a kartya flash-en?
+	ld a, (card_base_port)
+	ld c, a
+	ld a, REG_FW_SLOTS
+	out (c), a
+	inc c
+	in a, (c)
+	dec c
+	bit 1, a
+	jr nz, .orig_present
+	ld hl, msg_no_orig
+	call print_msg
+	rst $30                    ; gombnyomasra vissza a menube
+	db $91
+	jp show_menu
+
+.orig_present:
+	ld hl, msg_confirm_orig
+	call print_msg
+.confirm_loop:
+	rst $30
+	db $91
+	ld a, c
+	cp KEY_ENTER               ; RETURN = igen
+	jr z, .confirmed
+	and $DF                    ; kisbetu -> nagybetu
+	cp 'I'
+	jr z, .confirmed
+	cp 'N'
+	jp z, show_menu
+	cp $1B & $DF               ; ESC
+	jp z, show_menu
+	jr .confirm_loop
+
+.confirmed:
+	ld hl, msg_switching
+	call print_msg
+
+	di
+	; A kodot a TVC RAM-jaba masoljuk, es beirjuk a kartya I/O portjat
+	ld hl, fw_switch_code
+	ld de, FW_SWITCH_RAM
+	ld bc, fw_switch_code_end - fw_switch_code
+	ldir
+	ld a, (card_base_port)
+	ld (FW_SWITCH_RAM + fw_switch_code_port - fw_switch_code + 1), a
+	jp FW_SWITCH_RAM
+
+; Ez a resz a TVC RAM-jaba ($4000) masolodik es onnan fut.
+fw_switch_code:
+	ld sp, FW_SWITCH_RAM + $0F00
+fw_switch_code_port:
+	ld c, $00                  ; kartya I/O port (masolaskor beirva)
+	ld a, REG_EMU_COMMAND
+	out (c), a
+	inc c
+	ld a, CMD_BOOT_ORIGINAL
+	out (c), a                 ; innentol a kartya ujraindul
+
+	; ~3 mp varakozas, amig az eredeti firmware elindul
+	ld de, 3000
+.fw_wait:
+	ld b, 0
+.fw_wait_inner:
+	djnz .fw_wait_inner        ; ~1 ms
+	dec de
+	ld a, d
+	or e
+	jr nz, .fw_wait
+
+	; Hideg RESET: COLD_FLAG = $FF, SYS ROM a 0. lapra, ugras a 0-ra.
+	; A TVC OS ujra inicializal mindent, az eredeti kartya initje is lefut.
+	ld a, $FF
+	ld (COLD_FLAG), a
+	xor a
+	out ($02), a
+	jp 0
+fw_switch_code_end:
 
 ; ------------------------------------------------------------------------------
 ; SPECTRUM EMULATOR INDITASA & OVERLAY BEKAPCSOLASA
@@ -282,16 +638,52 @@ start_spectrum_basic:
 	ld a, 1
 	jr launch_emu
 
-start_spectrum_dizzy:
-	ld a, 2
-	jr launch_emu
-
-start_spectrum_diag:
-	ld a, 3
-	jr launch_emu
-
 start_spectrum_commander:
 	ld a, 4
+	jr launch_emu
+
+start_gameboy:
+	ld a, 5                    ; Game Boy (ROM valaszto a pendrive-rol)
+	jr launch_emu
+
+start_primo:
+	ld a, 6                    ; Primo (ROM: /roms/primo.rom a pendrive-on)
+	jr launch_emu
+
+start_ht1080z:
+	ld a, 7                    ; HT-1080Z (ROM: /roms/ht1080z.rom a pendrive-on)
+	jr launch_emu
+
+start_spectrum128:
+	ld a, 8                    ; ZX Spectrum 128K (AY hanggal)
+	jr launch_emu
+
+start_sg1000:
+	ld a, 9                    ; Sega SG-1000 (cartridge a pendrive-rol)
+	jr launch_emu
+
+start_coleco:
+	ld a, 10                   ; ColecoVision (BIOS: /roms/coleco.rom)
+	jr launch_emu
+
+start_msx:
+	ld a, 11                   ; MSX1 (C-BIOS, cartridge a pendrive-rol)
+	jr launch_emu
+
+start_sms:
+	ld a, 12                   ; Sega Master System (cartridge a pendrive-rol)
+	jr launch_emu
+
+start_jupace:
+	ld a, 14                   ; Jupiter Ace (ROM a pendrive-rol)
+	jr launch_emu
+
+start_cpc:
+	ld a, 15                   ; Amstrad CPC 6128 (ROM-ok a pendrive-rol)
+	jr launch_emu
+
+start_gg:
+	ld a, 13                   ; Sega Game Gear (cartridge a pendrive-rol)
 	jr launch_emu
 
 launch_emu:
@@ -427,22 +819,105 @@ print_cstring:
 	ret
 
 ; ------------------------------------------------------------------------------
-; SZÖVEGES ÜZENETEK
+; (menu adatok lent)
 ; ------------------------------------------------------------------------------
-msg_menu:
-	db 12                       ; CLS kód TVC-n
-	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.2.3\r\n"
-	db " ========================\r\n\r\n"
-	db " [1] ZX Spectrum 48K\r\n"
-	db " [2] Dizzy (Yolkfolk)\r\n"
-	db " [3] Audio/Video Teszt\r\n"
-	db " [4] USB Commander\r\n"
-	db " [5] Vissza a BASIC-be\r\n\r\n"
-	db " Valassz (1-5): ", 0
+; ------------------------------------------------------------------------------
+; MENU ADATOK
+; ------------------------------------------------------------------------------
+; Paletta (60H..63H port-kodok, xIxGxRxB): 0 sotetkek alap, 1 feher szoveg,
+; 2 sarga kiemeles, 3 cian fejlec
+menu_palette:
+	db $01, $55, $54, $51
+
+; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
+menu_static:
+	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
+	db 2, 2, INK_TEXT,  "v0.17.0     USB / pendrive", 0
+	db 2, 3, INK_TITLE, "==============================", 0
+	db 2, 19, INK_TITLE, "==============================", 0
+	db 2, 20, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
+	db 2, 21, INK_TEXT, "Gomb: 1-9,M,S,G,J,A ESC: BASIC", 0
+	db 0
+
+; Menupontok: gyorsgomb, kezelo, szoveg (24 karakterre kitoltve)
+menu_table:
+	db '1'
+	dw boot_original_fw
+	dw txt_orig
+	db '2'
+	dw start_spectrum_basic
+	dw txt_spec48
+	db '3'
+	dw start_spectrum128
+	dw txt_spec128
+	db '4'
+	dw start_spectrum_commander
+	dw txt_commander
+	db '5'
+	dw start_gameboy
+	dw txt_gameboy
+	db '6'
+	dw start_primo
+	dw txt_primo
+	db '7'
+	dw start_ht1080z
+	dw txt_ht1080z
+	db '8'
+	dw start_sg1000
+	dw txt_sg1000
+	db '9'
+	dw start_coleco
+	dw txt_coleco
+	db 'M'
+	dw start_msx
+	dw txt_msx
+	db 'S'
+	dw start_sms
+	dw txt_sms
+	db 'G'
+	dw start_gg
+	dw txt_gg
+	db 'J'
+	dw start_jupace
+	dw txt_jupace
+	db 'A'
+	dw start_cpc
+	dw txt_cpc
+	db 'B'
+	dw menu_exit
+	dw txt_basic
+
+txt_orig:      db "Eredeti 256k++ firmware ", 0
+txt_spec48:    db "ZX Spectrum 48K         ", 0
+txt_spec128:   db "ZX Spectrum 128K        ", 0
+txt_commander: db "Spectrum USB Commander  ", 0
+txt_gameboy:   db "Game Boy                ", 0
+txt_primo:     db "Primo A-64              ", 0
+txt_ht1080z:   db "HT-1080Z                ", 0
+txt_sg1000:    db "Sega SG-1000            ", 0
+txt_coleco:    db "ColecoVision            ", 0
+txt_msx:       db "MSX1 (C-BIOS)           ", 0
+txt_sms:       db "Sega Master System      ", 0
+txt_gg:        db "Sega Game Gear          ", 0
+txt_jupace:    db "Jupiter Ace             ", 0
+txt_cpc:       db "Amstrad CPC 6128        ", 0
+txt_basic:     db "Vissza a TVC BASIC-be   ", 0
+
+msg_confirm_orig:
+	db "Az eredeti 256k++ firmware a\r\n"
+	db "kikapcsol", a_, "sig. Indulhat? (I/N)", 0
+
+msg_no_orig:
+	db "Az eredeti firmware hi", a_, "nyzik!\r\n"
+	db "T", oe_, "ltsd fel: 256k-multi-fw.uf2\r\n"
+	db "(nyomj meg egy gombot)", 0
+
+msg_switching:
+	db A_, "tv", a_, "lt", a_, "s, a TVC ", u_, "jraindul...   \r\n"
+	db "                              ", 0
 
 msg_exit:
-	db "\r\n\r\n  Visszateres a BASIC-be...\r\n\r\n", 0
+	db "\r\n  Visszat", e_, "r", e_, "s a BASIC-be...\r\n\r\n", 0
 
 	; A ROM 8 KB-os ($C000-$DFFF), kipotoljuk a hatralevo reszt $FF-fel
 	ds ($C000 + $2000 - $), $FF

@@ -38,16 +38,37 @@ add_subdirectory(lib/tinyusb-new/src)
 add_executable(256k-emulator-fw
     src/main.c
     src/spectrum/z80emu.c
+    src/spectrum/z80bus.c
     src/spectrum/spectrum_ula.c
     src/spectrum/spectrum.c
+    src/spectrum/spectrum_tape.c
     src/usb_host.c
     src/commander.c
+    src/fw_select.c
+    src/gameboy.c
+    lib/minigb_apu/minigb_apu.c
+    src/emu_mem.c
+    src/ay8912.c
+    src/sn76489.c
+    src/tms9918.c
+    src/sg1000/sg1000.c
+    src/sms/sms.c
+    src/sms/sms_vdp.c
+    src/jupace/jupace.c
+    src/cpc/cpc.c
+    src/cpc/fdc765.c
+    src/coleco/coleco.c
+    src/msx/msx.c
+    src/sysrom.c
+    src/primo/primo.c
+    src/ht1080z/ht1080z.c
+    orig-fw/tvc256kpp/psram.c
     ${PICO_TINYUSB_PATH}/src/portable/raspberrypi/pio_usb/hcd_pio_usb.c
     ${LITTLEFS_SRC}
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.2.2")
+pico_set_program_version(256k-emulator-fw "0.17.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
@@ -57,6 +78,7 @@ target_compile_definitions(256k-emulator-fw PRIVATE
     PICO_FLASH_ASSUME_CORE0_SAFE=1
     PICO_FLASH_ASSUME_CORE1_SAFE=1
     PICO_USE_SW_SPIN_LOCKS=0
+    EMU_FF_UTF8=1
 )
 
 # Generate PIO headers
@@ -71,6 +93,8 @@ target_include_directories(256k-emulator-fw PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/lib/fatfs
     ${CMAKE_CURRENT_LIST_DIR}/lib/pico-pio-usb/src
     ${CMAKE_CURRENT_LIST_DIR}/lib/littlefs
+    ${CMAKE_CURRENT_LIST_DIR}/lib/peanut-gb
+    ${CMAKE_CURRENT_LIST_DIR}/lib/minigb_apu
 )
 
 target_link_libraries(256k-emulator-fw
@@ -87,3 +111,25 @@ target_link_libraries(256k-emulator-fw
 )
 
 pico_add_extra_outputs(256k-emulator-fw)
+
+# Game Boy sound (minigb_apu): 44.1 kHz like the card's audio output, int16
+set_source_files_properties(src/gameboy.c lib/minigb_apu/minigb_apu.c PROPERTIES
+    COMPILE_DEFINITIONS "AUDIO_SAMPLE_RATE=44100;MINIGB_APU_AUDIO_FORMAT_S16SYS")
+
+# -----------------------------------------------------------------------------
+# Firmware slot 1: original TVC256k++ firmware (see orig-fw/tvc256kpp.cmake)
+# and the combined UF2 that flashes all firmware slots at once.
+# -----------------------------------------------------------------------------
+include(orig-fw/tvc256kpp.cmake)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(
+    OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/256k-multi-fw.uf2
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/tools/make_multi_uf2.py
+            ${CMAKE_CURRENT_BINARY_DIR}/256k-multi-fw.uf2
+            ${CMAKE_CURRENT_BINARY_DIR}/256k-emulator-fw.uf2
+            ${CMAKE_CURRENT_BINARY_DIR}/tvc256kpp-orig.uf2
+    DEPENDS 256k-emulator-fw tvc256kpp-orig ${CMAKE_CURRENT_LIST_DIR}/tools/make_multi_uf2.py
+    COMMENT "Combining firmware slots into 256k-multi-fw.uf2"
+)
+add_custom_target(multi_fw_uf2 ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/256k-multi-fw.uf2)

@@ -2,17 +2,30 @@
 #include "usb_host.h"
 #include "ff.h"
 #include "spectrum.h"
+#include "gameboy.h"
+#include "emu_mem.h"
+#include "primo/primo.h"
+#include "ht1080z/ht1080z.h"
+#include "sg1000/sg1000.h"
+#include "coleco/coleco.h"
+#include "msx/msx.h"
+#include "sms/sms.h"
+#include "jupace/jupace.h"
+#include "cpc/cpc.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdarg.h>
 
 extern const uint8_t sinclair_48k_rom[];
 
 #define MAX_FILES 128
-#define VISIBLE_FILES 14
+#define VISIBLE_FILES 16
 
 static bool active = false;
 static char current_path[128] = "0:/";
-static char file_names[MAX_FILES][32];
+// Full (long) file names: a name cut to the display width can't be opened.
+#define MAX_NAME_LEN 96
+static char file_names[MAX_FILES][MAX_NAME_LEN];
 static bool is_directory[MAX_FILES];
 static int file_count = 0;
 static int selected_idx = 0;
@@ -22,8 +35,60 @@ static int input_cooldown = 0;
 static bool lock_latched = false;
 static bool esc_latched = false;
 
-// Snapshot load buffer (48K SNA)
-static uint8_t sna_buffer[49179];
+// Last load error (shown under the file list), empty if none
+static char status_msg[64] = "";
+
+// What the Commander loads: Spectrum snapshots or Game Boy ROMs.
+// Each mode remembers its own folder.
+static int mode = COMMANDER_MODE_SPECTRUM;
+static char saved_path[COMMANDER_MODE_COUNT][128];  // "" = root
+
+static bool has_extension(const char *name, const char *ext);
+
+// Per mode: title and the listed / loadable extensions (space separated)
+typedef struct {
+    const char *title;
+    const char *exts;
+} commander_mode_info_t;
+
+static const commander_mode_info_t mode_info[COMMANDER_MODE_COUNT] = {
+    [COMMANDER_MODE_SPECTRUM] = { "ZX SPECTRUM",  ".SNA .Z80 .TAP .TZX" },
+    [COMMANDER_MODE_GAMEBOY]  = { "GAME BOY",     ".GB .GBC" },
+    [COMMANDER_MODE_PRIMO]    = { "PRIMO",        ".PTP .PRI .PP" },
+    [COMMANDER_MODE_HT1080Z]  = { "HT-1080Z",     ".CAS .CMD" },
+    [COMMANDER_MODE_SG1000]   = { "SEGA SG-1000", ".SG" },
+    [COMMANDER_MODE_COLECO]   = { "COLECOVISION", ".COL" },
+    [COMMANDER_MODE_MSX]      = { "MSX1",         ".ROM .MX1" },
+    [COMMANDER_MODE_SMS]      = { "MASTER SYSTEM", ".SMS" },
+    [COMMANDER_MODE_GG]       = { "GAME GEAR",    ".GG" },
+    [COMMANDER_MODE_JUPACE]   = { "JUPITER ACE",  ".TAP" },
+    [COMMANDER_MODE_CPC]      = { "AMSTRAD CPC",  ".DSK .CDT .SNA" },
+};
+
+static bool is_listed_file(const char *name) {
+    const char *e = mode_info[mode].exts;
+    while (*e) {
+        char ext[8];
+        size_t n = 0;
+        while (*e && *e != ' ' && n < sizeof(ext) - 1) ext[n++] = *e++;
+        ext[n] = '\0';
+        while (*e == ' ') e++;
+        if (n && has_extension(name, ext)) return true;
+    }
+    return false;
+}
+
+static void set_status(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(status_msg, sizeof(status_msg), fmt, ap);
+    va_end(ap);
+}
+
+// Bounce buffer for copying files from the pendrive into PSRAM: every file
+// (snapshot, ROM, tape, program) is loaded into PSRAM first (emu_mem.h)
+#define BOUNCE_SIZE 4096
+static uint8_t sna_buffer[BOUNCE_SIZE];
 
 static bool has_extension(const char *name, const char *ext) {
     size_t nl = strlen(name);
@@ -38,6 +103,58 @@ static bool has_extension(const char *name, const char *ext) {
         if (c1 != c2) return false;
     }
     return true;
+}
+
+// Next sort key of a UTF-8 name: upper case, accented letters as their base
+// letter (Á -> A, ő -> O, ...), other non-ASCII characters after 'Z'
+static int sort_key(const char **pp) {
+    const uint8_t *p = (const uint8_t *)*pp;
+    int c = *p;
+    if (c < 0x80) {
+        *pp += c ? 1 : 0;
+        return (c >= 'a' && c <= 'z') ? c - 32 : c;
+    }
+    int len = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
+    int key = 0x100 + c;
+    if (len == 2 && p[1]) {
+        static const struct { uint8_t b1, b2; char base; } fold[] = {
+            {0xC3, 0x81, 'A'}, {0xC3, 0x89, 'E'}, {0xC3, 0x8D, 'I'}, {0xC3, 0x93, 'O'}, {0xC3, 0x96, 'O'},
+            {0xC5, 0x90, 'O'}, {0xC3, 0x9A, 'U'}, {0xC3, 0x9C, 'U'}, {0xC5, 0xB0, 'U'},
+            {0xC3, 0xA1, 'A'}, {0xC3, 0xA9, 'E'}, {0xC3, 0xAD, 'I'}, {0xC3, 0xB3, 'O'}, {0xC3, 0xB6, 'O'},
+            {0xC5, 0x91, 'O'}, {0xC3, 0xBA, 'U'}, {0xC3, 0xBC, 'U'}, {0xC5, 0xB1, 'U'},
+        };
+        for (size_t i = 0; i < sizeof(fold) / sizeof(fold[0]); i++) {
+            if (fold[i].b1 == c && fold[i].b2 == p[1]) { key = fold[i].base; break; }
+        }
+    }
+    for (int i = 0; i < len && p[i]; i++) (*pp)++;
+    return key;
+}
+
+static int name_cmp(const char *a, const char *b) {
+    for (;;) {
+        int ka = sort_key(&a), kb = sort_key(&b);
+        if (ka != kb || !ka) return ka - kb;
+    }
+}
+
+// Folders first ("..", then A-Z), then files A-Z (insertion sort, max 128)
+static void sort_entries(void) {
+    static char tmp[MAX_NAME_LEN];
+    for (int i = 1; i < file_count; i++) {
+        bool dir = is_directory[i];
+        if (strcmp(file_names[i], "..") == 0) continue;
+        strcpy(tmp, file_names[i]);
+        int j = i - 1;
+        while (j >= 0 && strcmp(file_names[j], "..") != 0 &&
+               (is_directory[j] == dir ? name_cmp(file_names[j], tmp) > 0 : !is_directory[j])) {
+            strcpy(file_names[j + 1], file_names[j]);
+            is_directory[j + 1] = is_directory[j];
+            j--;
+        }
+        strcpy(file_names[j + 1], tmp);
+        is_directory[j + 1] = dir;
+    }
 }
 
 static void reload_directory(void) {
@@ -58,7 +175,7 @@ static void reload_directory(void) {
 
     // Add parent directory option if not at root
     if (strcmp(current_path, "0:/") != 0 && strcmp(current_path, "0:") != 0) {
-        strncpy(file_names[file_count], "..", 31);
+        strcpy(file_names[file_count], "..");
         is_directory[file_count] = true;
         file_count++;
     }
@@ -68,10 +185,11 @@ static void reload_directory(void) {
         res = f_readdir(&dir, &fno);
         if (res != FR_OK || fno.fname[0] == 0) break;
         if (fno.fname[0] == '.') continue;
+        if (fno.fattrib & (AM_HID | AM_SYS)) continue;   // e.g. "System Volume Information"
+        if (strlen(fno.fname) >= MAX_NAME_LEN) continue; // could not be opened again
 
         if (fno.fattrib & AM_DIR) {
-            strncpy(file_names[file_count], fno.fname, 31);
-            file_names[file_count][31] = '\0';
+            strcpy(file_names[file_count], fno.fname);
             is_directory[file_count] = true;
             file_count++;
         }
@@ -83,11 +201,12 @@ static void reload_directory(void) {
         res = f_readdir(&dir, &fno);
         if (res != FR_OK || fno.fname[0] == 0) break;
         if (fno.fname[0] == '.') continue;
+        if (fno.fattrib & (AM_HID | AM_SYS)) continue;
+        if (strlen(fno.fname) >= MAX_NAME_LEN) continue;
 
         if (!(fno.fattrib & AM_DIR)) {
-            if (has_extension(fno.fname, ".sna") || has_extension(fno.fname, ".z80")) {
-                strncpy(file_names[file_count], fno.fname, 31);
-                file_names[file_count][31] = '\0';
+            if (is_listed_file(fno.fname)) {
+                strcpy(file_names[file_count], fno.fname);
                 is_directory[file_count] = false;
                 file_count++;
             }
@@ -95,6 +214,7 @@ static void reload_directory(void) {
     }
 
     f_closedir(&dir);
+    sort_entries();
 }
 
 void commander_init(void) {
@@ -113,6 +233,12 @@ bool commander_is_active(void) {
 void commander_open(void) {
     active = true;
     input_cooldown = 10;
+    // The LOCK press that opened us (from the Spectrum keyboard handler) is
+    // still held: treat LOCK/ESC as already pressed, otherwise the very next
+    // frame would close the Commander again. They re-arm on release.
+    lock_latched = true;
+    esc_latched = true;
+    status_msg[0] = '\0';
     reload_directory();
 }
 
@@ -120,9 +246,117 @@ void commander_close(void) {
     active = false;
 }
 
+void commander_open_mode(int new_mode) {
+    if (new_mode < 0 || new_mode >= COMMANDER_MODE_COUNT) return;
+    if (new_mode != mode) {
+        strcpy(saved_path[mode], current_path);
+        mode = new_mode;
+        strcpy(current_path, saved_path[mode][0] ? saved_path[mode] : "0:/");
+    }
+    commander_open();
+}
+
+int commander_mode(void) {
+    return mode;
+}
+
 void commander_toggle(void) {
     if (active) commander_close();
-    else commander_open();
+    else commander_open_mode(COMMANDER_MODE_SPECTRUM);
+}
+
+void commander_set_status(const char *msg) {
+    set_status("%s", msg ? msg : "");
+}
+
+// Copy a whole file into PSRAM (dst). Returns false (status set) on error.
+static bool load_file_to_psram(const char *path, uint8_t *dst, size_t max_size, size_t *out_size) {
+    if (!dst) {
+        set_status("Nincs PSRAM a kártyán");
+        return false;
+    }
+
+    FIL fil;
+    FRESULT res = f_open(&fil, path, FA_READ);
+    if (res != FR_OK) {
+        set_status("Nem nyitható meg (%d)", (int)res);
+        return false;
+    }
+    FSIZE_t fsize = f_size(&fil);
+    if (fsize > max_size) {
+        f_close(&fil);
+        set_status("Túl nagy fájl");
+        return false;
+    }
+
+    // Through a RAM bounce buffer: USB/FatFS should not DMA into PSRAM
+    size_t done = 0;
+    while (done < fsize) {
+        UINT chunk = (UINT)((fsize - done) < sizeof(sna_buffer) ? (fsize - done) : sizeof(sna_buffer));
+        UINT bytes_read = 0;
+        res = f_read(&fil, sna_buffer, chunk, &bytes_read);
+        if (res != FR_OK || bytes_read != chunk) {
+            f_close(&fil);
+            set_status("Olvasási hiba (%d)", (int)res);
+            return false;
+        }
+        memcpy(dst + done, sna_buffer, bytes_read);
+        done += bytes_read;
+    }
+    f_close(&fil);
+    *out_size = (size_t)fsize;
+    return true;
+}
+
+// Copy a Game Boy ROM from the pendrive into PSRAM and start it.
+static void load_gameboy_rom(const char *path) {
+    size_t max_size = 0, size = 0;
+    uint8_t *dst = gameboy_rom_buffer(&max_size);
+    if (!load_file_to_psram(path, dst, max_size, &size)) return;
+
+    const char *err = gameboy_start(size);
+    if (err) {
+        set_status("%s", err);
+        return;
+    }
+    status_msg[0] = '\0';
+    commander_close();
+}
+
+// Primo (.PTP / .PP) and HT-1080Z (.CAS / .CMD): tape images go to PSRAM
+// and are played by the machine's own LOAD / CLOAD; programs start at once.
+static void load_tape_or_program(const char *path, const char *name) {
+    size_t size = 0;
+    const char *err;
+    bool is_tape = has_extension(name, ".ptp") || has_extension(name, ".cas");
+    if (is_tape) {
+        if (!load_file_to_psram(path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+        err = (mode == COMMANDER_MODE_PRIMO) ? primo_insert_tape(emu_psram(EMU_PSRAM_TAPE), size)
+                                             : ht1080z_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
+    } else {
+        const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
+        size_t got = 0;
+        if (!load_file_to_psram(path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &got)) return;
+        if (mode == COMMANDER_MODE_PRIMO && has_extension(name, ".pri")) {
+            // .PRI -> tape image in PSRAM, then LOAD on the Primo
+            char tape_name[17];
+            size_t nl = 0;
+            while (name[nl] && name[nl] != '.' && nl < 16) { tape_name[nl] = name[nl]; nl++; }
+            tape_name[nl] = '\0';
+            err = primo_pri_to_ptp(file, got, tape_name, emu_psram(EMU_PSRAM_TAPE),
+                                   emu_psram_ok() ? EMU_PSRAM_TAPE_MAX : 0, &size);
+            if (!err) err = primo_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
+        } else {
+            err = (mode == COMMANDER_MODE_PRIMO) ? primo_quickload(file, got)
+                                                 : ht1080z_load_cmd(file, got);
+        }
+    }
+    if (err) {
+        set_status("%s", err);
+        return;
+    }
+    status_msg[0] = '\0';
+    commander_close();
 }
 
 static void load_selected_file(spectrum_t *spec) {
@@ -139,33 +373,128 @@ static void load_selected_file(spectrum_t *spec) {
                 strcpy(current_path, "0:/");
             }
         } else {
-            // Append subdirectory
+            // Append subdirectory (only if the path still fits)
             size_t len = strlen(current_path);
-            if (current_path[len - 1] != '/') {
+            bool need_slash = (current_path[len - 1] != '/');
+            if (len + need_slash + strlen(file_names[selected_idx]) >= sizeof(current_path)) {
+                set_status("Túl hosszú útvonal");
+                return;
+            }
+            if (need_slash) {
                 strcat(current_path, "/");
             }
             strcat(current_path, file_names[selected_idx]);
         }
+        status_msg[0] = '\0';
         reload_directory();
         return;
     }
 
-    // Load Snapshot (.SNA)
-    char full_path[160];
-    snprintf(full_path, sizeof(full_path), "%s/%s", current_path, file_names[selected_idx]);
+    // Load snapshot (.SNA = 48K snapshot, .Z80 = v1/v2/v3 48K snapshot)
+    char full_path[sizeof(current_path) + MAX_NAME_LEN + 2];
+    size_t plen = strlen(current_path);
+    snprintf(full_path, sizeof(full_path), "%s%s%s", current_path,
+             (plen > 0 && current_path[plen - 1] == '/') ? "" : "/",
+             file_names[selected_idx]);
 
-    FIL fil;
-    FRESULT res = f_open(&fil, full_path, FA_READ);
-    if (res == FR_OK) {
-        UINT bytes_read = 0;
-        f_read(&fil, sna_buffer, sizeof(sna_buffer), &bytes_read);
-        f_close(&fil);
-
-        if (bytes_read >= 49179) {
-            spectrum_load_sna(spec, sna_buffer, bytes_read);
-            commander_close();
-        }
+    if (mode == COMMANDER_MODE_GAMEBOY) {
+        load_gameboy_rom(full_path);
+        return;
     }
+    if (mode == COMMANDER_MODE_PRIMO || mode == COMMANDER_MODE_HT1080Z) {
+        load_tape_or_program(full_path, file_names[selected_idx]);
+        return;
+    }
+    if (mode == COMMANDER_MODE_CPC) {
+        size_t size = 0;
+        const char *err;
+        if (has_extension(file_names[selected_idx], ".dsk")) {
+            // the disk image stays in PSRAM (tape area: the CPC has no tape here)
+            if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+            err = cpc_insert_disk(emu_psram(EMU_PSRAM_TAPE), size);
+        } else if (has_extension(file_names[selected_idx], ".cdt")) {
+            if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+            err = cpc_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
+        } else {
+            if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_FILE), EMU_PSRAM_FILE_MAX, &size)) return;
+            err = cpc_load_sna(emu_psram(EMU_PSRAM_FILE), size);
+        }
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
+        return;
+    }
+    if (mode == COMMANDER_MODE_JUPACE) {
+        size_t size = 0;
+        if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+        const char *err = jupace_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
+        return;
+    }
+    if (mode == COMMANDER_MODE_SMS || mode == COMMANDER_MODE_GG) {
+        size_t size = 0;
+        const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
+        if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &size)) return;
+        const char *err = sms_load_cart(file, size, mode == COMMANDER_MODE_GG);
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
+        return;
+    }
+    if (mode == COMMANDER_MODE_SG1000 || mode == COMMANDER_MODE_COLECO || mode == COMMANDER_MODE_MSX) {
+        size_t size = 0;
+        const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
+        if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &size)) return;
+        const char *err = (mode == COMMANDER_MODE_SG1000) ? sg1000_load_cart(file, size)
+                        : (mode == COMMANDER_MODE_COLECO) ? coleco_load_cart(file, size)
+                                                          : msx_load_cart(file, size);
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
+        return;
+    }
+
+    // Spectrum tape (.TAP / .TZX): stays in PSRAM, loads with LOAD ""
+    if (has_extension(file_names[selected_idx], ".tap") || has_extension(file_names[selected_idx], ".tzx")) {
+        size_t size = 0;
+        if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+        const char *err = spectrum_insert_tape(spec, emu_psram(EMU_PSRAM_TAPE), size,
+                                               has_extension(file_names[selected_idx], ".tzx"));
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
+        return;
+    }
+
+    // Spectrum snapshot (.SNA / .Z80, 48K or 128K): via PSRAM
+    size_t fsize = 0;
+    const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
+    if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &fsize)) return;
+    const char *err = spectrum_load_snapshot(spec, file, fsize,
+                                             has_extension(file_names[selected_idx], ".sna"));
+    if (err) {
+        set_status("%s", err);
+        return;
+    }
+    status_msg[0] = '\0';
+    commander_close();
 }
 
 void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
@@ -183,11 +512,12 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
     }
 
     uint8_t r5 = tvc_matrix[5];
+    uint8_t r6 = tvc_matrix[6];
     uint8_t r7 = tvc_matrix[7];
     uint8_t r8 = tvc_matrix[8];
 
-    // TVC LOCK: Row 7, Bit 4 -> Exit commander
-    if (r7 & 0x10) {
+    // TVC LOCK: Row 6, Bit 5 -> Exit commander
+    if (r6 & 0x20) {
         if (!lock_latched) {
             lock_latched = true;
             commander_close();
@@ -213,8 +543,8 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         return;
     }
 
-    // UP: TVC Cursor/Joystick Up (Row 8, Bit 1) or '7' (Row 1, Bit 7) or 'W' (Row 1, Bit 2)
-    if ((r8 & 0x02) || (tvc_matrix[1] & 0x80) || (tvc_matrix[1] & 0x04)) {
+    // UP: TVC Cursor/Joystick Up (Row 8, Bit 1) or '7' (Row 1, Bit 7) or 'W' (Row 2, Bit 2)
+    if ((r8 & 0x02) || (tvc_matrix[1] & 0x80) || (tvc_matrix[2] & 0x04)) {
         if (selected_idx > 0) {
             selected_idx--;
             if (selected_idx < scroll_offset) {
@@ -224,8 +554,8 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         }
     }
 
-    // DOWN: TVC Cursor/Joystick Down (Row 8, Bit 2) or '6' (Row 0, Bit 4) or 'S' (Row 2, Bit 2)
-    if ((r8 & 0x04) || (tvc_matrix[0] & 0x10) || (tvc_matrix[2] & 0x04)) {
+    // DOWN: TVC Cursor/Joystick Down (Row 8, Bit 2) or '6' (Row 0, Bit 4) or 'S' (Row 4, Bit 2)
+    if ((r8 & 0x04) || (tvc_matrix[0] & 0x10) || (tvc_matrix[4] & 0x04)) {
         if (selected_idx + 1 < file_count) {
             selected_idx++;
             if (selected_idx >= scroll_offset + VISIBLE_FILES) {
@@ -235,25 +565,123 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         }
     }
 
-    // ENTER: TVC Return (Row 5, Bit 4), Joystick Fire (Row 8, Bit 3), or Space (Row 7, Bit 5)
+    // LEFT / RIGHT: page up / down (TVC cursor/joystick row 8: 0x40 left, 0x20 right)
+    if (r8 & 0x60) {
+        if (r8 & 0x40) selected_idx -= VISIBLE_FILES;
+        else selected_idx += VISIBLE_FILES;
+        if (selected_idx >= file_count) selected_idx = file_count - 1;
+        if (selected_idx < 0) selected_idx = 0;
+        if (selected_idx < scroll_offset) scroll_offset = selected_idx;
+        if (selected_idx >= scroll_offset + VISIBLE_FILES) scroll_offset = selected_idx - VISIBLE_FILES + 1;
+        input_cooldown = 10;
+    }
+
+    // RETURN: TVC Return (Row 5, Bit 4), Joystick Fire (Row 8, Bit 3), or Space (Row 7, Bit 5)
     if ((r5 & 0x10) || (r8 & 0x08) || (r7 & 0x20)) {
         load_selected_file(spec);
         input_cooldown = 12;
     }
 }
 
-static inline void draw_char(uint8_t *fb, int cx, int cy, char c, uint8_t fg, uint8_t bg) {
-    if (cx < 0 || cx >= 32 || cy < 0 || cy >= 30) return;
-    if (c < 32 || c > 126) c = ' ';
+// -----------------------------------------------------------------------------
+// Text output: the Spectrum ROM font (ASCII 32..126) plus the Hungarian
+// accented letters, built from it at first use. Strings are UTF-8 (the FatFs
+// API of this firmware is UTF-8, FF_LFN_UNICODE = 2); they are converted to
+// glyph codes: 0x80..0x88 = Á É Í Ó Ö Ő Ú Ü Ű, 0x90..0x98 = á é í ó ö ő ú ü ű
+// (as the TVC character set), GLYPH_LINE = horizontal line, GLYPH_DOTS = "…".
+// -----------------------------------------------------------------------------
+#define GLYPH_LINE 0x01
+#define GLYPH_DOTS 0x02
+#define TEXT_COLS  30
 
-    const uint8_t *glyph = &sinclair_48k_rom[0x3D00 + (c - 32) * 8];
+static uint8_t accent_glyphs[2][9][8];  // [0] capitals, [1] small letters
+static bool accent_glyphs_built = false;
+
+static const uint8_t *font_glyph(char c) {
+    return &sinclair_48k_rom[0x3D00 + (c - 32) * 8];
+}
+
+static void build_accent_glyphs(void) {
+    static const char base[9] = { 'a', 'e', 'i', 'o', 'o', 'o', 'u', 'u', 'u' };
+    // 0: acute, 1: umlaut, 2: double acute (rows 0 and 1)
+    static const uint8_t kind[9] = { 0, 0, 0, 0, 1, 2, 0, 1, 2 };
+    static const uint8_t marks[3][2] = { { 0x08, 0x10 }, { 0x24, 0x00 }, { 0x12, 0x24 } };
+    for (int i = 0; i < 9; i++) {
+        // small letter: the accent over the x-height letter (i: instead of its dot)
+        uint8_t *g = accent_glyphs[1][i];
+        memcpy(g, font_glyph(base[i]), 8);
+        if (base[i] == 'i') g[1] = 0;
+        g[0] = marks[kind[i]][0];
+        g[1] |= marks[kind[i]][1];
+
+        // capital: the letter (rows 1..6) squeezed to 5 rows (one doubled row
+        // dropped) at rows 2..6, the accent at rows 0..1
+        const uint8_t *c = font_glyph((char)(base[i] - 32));
+        uint8_t rows[6];
+        memcpy(rows, c + 1, 6);
+        int drop = 5;
+        for (int r = 4; r >= 1; r--) {
+            if (rows[r] == rows[r + 1] || rows[r] == rows[r - 1]) { drop = r; break; }
+        }
+        g = accent_glyphs[0][i];
+        memset(g, 0, 8);
+        for (int r = 0, o = 2; r < 6; r++) {
+            if (r != drop) g[o++] = rows[r];
+        }
+        g[0] = marks[kind[i]][0];
+        g[1] = marks[kind[i]][1];
+    }
+    accent_glyphs_built = true;
+}
+
+// UTF-8 -> glyph codes; returns the number of glyphs (at most max)
+static int to_glyphs(const char *s, uint8_t *out, int max) {
+    static const struct { uint8_t b1, b2, glyph; } map[] = {
+        {0xC3, 0x81, 0x80}, {0xC3, 0x89, 0x81}, {0xC3, 0x8D, 0x82}, {0xC3, 0x93, 0x83},
+        {0xC3, 0x96, 0x84}, {0xC5, 0x90, 0x85}, {0xC3, 0x9A, 0x86}, {0xC3, 0x9C, 0x87},
+        {0xC5, 0xB0, 0x88},
+        {0xC3, 0xA1, 0x90}, {0xC3, 0xA9, 0x91}, {0xC3, 0xAD, 0x92}, {0xC3, 0xB3, 0x93},
+        {0xC3, 0xB6, 0x94}, {0xC5, 0x91, 0x95}, {0xC3, 0xBA, 0x96}, {0xC3, 0xBC, 0x97},
+        {0xC5, 0xB1, 0x98},
+    };
+    const uint8_t *p = (const uint8_t *)s;
+    int n = 0;
+    while (*p && n < max) {
+        uint8_t c = *p;
+        if (c < 0x80) {
+            out[n++] = (c >= 32 && c < 127) ? c : '?';
+            p++;
+            continue;
+        }
+        int len = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
+        uint8_t g = '?';
+        if (len == 2 && p[1]) {
+            for (size_t i = 0; i < sizeof(map) / sizeof(map[0]); i++) {
+                if (map[i].b1 == c && map[i].b2 == p[1]) { g = map[i].glyph; break; }
+            }
+        }
+        out[n++] = g;
+        for (int i = 0; i < len && *p; i++) p++;
+    }
+    return n;
+}
+
+static void draw_glyph(uint8_t *fb, int cx, int cy, uint8_t c, uint8_t fg, uint8_t bg) {
+    if (cx < 0 || cx >= 32 || cy < 0 || cy >= 30) return;
+    if (!accent_glyphs_built) build_accent_glyphs();
+
+    static const uint8_t line_glyph[8] = { 0, 0, 0, 0xFF, 0, 0, 0, 0 };
+    static const uint8_t dots_glyph[8] = { 0, 0, 0, 0, 0, 0, 0x54, 0 };
+    const uint8_t *glyph;
+    if (c >= 0x80 && c <= 0x88) glyph = accent_glyphs[0][c - 0x80];
+    else if (c >= 0x90 && c <= 0x98) glyph = accent_glyphs[1][c - 0x90];
+    else if (c == GLYPH_LINE) glyph = line_glyph;
+    else if (c == GLYPH_DOTS) glyph = dots_glyph;
+    else glyph = font_glyph((c >= 32 && c < 127) ? (char)c : ' ');
 
     for (int line = 0; line < 8; line++) {
-        int y = cy * 8 + line;
-        if (y >= 240) break;
-        uint8_t *dst = &fb[y * 128 + cx * 4];
+        uint8_t *dst = &fb[(cy * 8 + line) * 128 + cx * 4];
         uint8_t bits = glyph[line];
-
         dst[0] = (uint8_t)((((bits & 0x80) ? fg : bg) << 4) | ((bits & 0x40) ? fg : bg));
         dst[1] = (uint8_t)((((bits & 0x20) ? fg : bg) << 4) | ((bits & 0x10) ? fg : bg));
         dst[2] = (uint8_t)((((bits & 0x08) ? fg : bg) << 4) | ((bits & 0x04) ? fg : bg));
@@ -261,77 +689,143 @@ static inline void draw_char(uint8_t *fb, int cx, int cy, char c, uint8_t fg, ui
     }
 }
 
-static void draw_string(uint8_t *fb, int cx, int cy, const char *str, uint8_t fg, uint8_t bg, int max_len) {
+// Glyph codes, padded with spaces to width (if width > n)
+static void draw_glyphs(uint8_t *fb, int cx, int cy, const uint8_t *g, int n, int width,
+                        uint8_t fg, uint8_t bg) {
     int i = 0;
-    while (str[i] != '\0' && (max_len <= 0 || i < max_len)) {
-        draw_char(fb, cx + i, cy, str[i], fg, bg);
-        i++;
+    for (; i < n; i++) draw_glyph(fb, cx + i, cy, g[i], fg, bg);
+    for (; i < width; i++) draw_glyph(fb, cx + i, cy, ' ', fg, bg);
+}
+
+// UTF-8 text, cut / padded to width
+static int draw_text(uint8_t *fb, int cx, int cy, const char *s, int width, uint8_t fg, uint8_t bg) {
+    uint8_t g[TEXT_COLS + 2];
+    int n = to_glyphs(s, g, width);
+    draw_glyphs(fb, cx, cy, g, n, width, fg, bg);
+    return n;
+}
+
+static void draw_line(uint8_t *fb, int cy, uint8_t fg, uint8_t bg) {
+    for (int i = 0; i < TEXT_COLS; i++) draw_glyph(fb, 1 + i, cy, GLYPH_LINE, fg, bg);
+}
+
+// Overlay colours (4 bpp, IRGB)
+#define C_BG      1    // blue
+#define C_FRAME   11   // light cyan
+#define C_TITLE   14   // yellow
+#define C_TEXT    15   // white
+#define C_DIM     7    // grey
+#define C_ERROR   12   // light red
+#define C_SEL_BG  11
+#define C_SEL_FG  0
+
+#define NAME_COLS 23   // file name column (the extension has its own)
+#define LIST_ROW  4
+
+// One list row: "> name............ EXT"
+static void draw_entry(uint8_t *fb, int row, int idx) {
+    bool sel = (idx == selected_idx);
+    bool dir = is_directory[idx];
+    uint8_t bg = sel ? C_SEL_BG : C_BG;
+    uint8_t fg = sel ? C_SEL_FG : (dir ? C_TITLE : C_TEXT);
+    uint8_t fg_ext = sel ? C_SEL_FG : C_DIM;
+
+    uint8_t g[MAX_NAME_LEN];
+    int n = to_glyphs(file_names[idx], g, MAX_NAME_LEN);
+    const char *ext = "";
+    char ext_buf[5];
+    if (strcmp(file_names[idx], "..") == 0) {
+        n = to_glyphs("..  (feljebb)", g, MAX_NAME_LEN);
+    } else if (dir) {
+        ext = "DIR";
+    } else {
+        // the extension (after the last '.') goes to its own column
+        int dot = -1;
+        for (int i = n - 1; i > 0; i--) if (g[i] == '.') { dot = i; break; }
+        if (dot > 0 && n - dot - 1 <= 4) {
+            int k = 0;
+            for (int i = dot + 1; i < n; i++) {
+                uint8_t c = g[i];
+                ext_buf[k++] = (char)((c >= 'a' && c <= 'z') ? c - 32 : c);
+            }
+            ext_buf[k] = '\0';
+            ext = ext_buf;
+            n = dot;
+        }
     }
-    while (max_len > 0 && i < max_len) {
-        draw_char(fb, cx + i, cy, ' ', fg, bg);
-        i++;
+    if (n > NAME_COLS) {                // too long: cut with "…"
+        n = NAME_COLS;
+        g[NAME_COLS - 1] = GLYPH_DOTS;
     }
+
+    draw_glyph(fb, 1, row, sel ? '>' : ' ', fg, bg);
+    draw_glyph(fb, 2, row, ' ', fg, bg);
+    draw_glyphs(fb, 3, row, g, n, NAME_COLS, fg, bg);
+    draw_glyph(fb, 3 + NAME_COLS, row, ' ', fg, bg);
+    draw_text(fb, 4 + NAME_COLS, row, ext, TEXT_COLS - 3 - NAME_COLS, fg_ext, bg);
 }
 
 void commander_render(uint8_t *fb) {
     if (!active) return;
+    char buf[160];
 
-    // Palette:
-    // BG = 1 (Blue), Frame = 11 (Light Cyan), Text = 15 (White)
-    // Select BG = 11 (Cyan), Select Text = 0 (Black)
-    const uint8_t c_bg = 1;
-    const uint8_t c_frame = 11;
-    const uint8_t c_title = 14; // Yellow
-    const uint8_t c_text = 15;  // White
+    // Title bar (row 1)
+    snprintf(buf, sizeof(buf), "USB COMMANDER - %s", mode_info[mode].title);
+    int len = (int)strlen(buf);
+    int pad = (TEXT_COLS - len) / 2;
+    if (pad < 0) pad = 0;
+    for (int i = 0; i < pad; i++) draw_glyph(fb, 1 + i, 1, ' ', C_SEL_FG, C_TITLE);
+    draw_text(fb, 1 + pad, 1, buf, TEXT_COLS - pad, C_SEL_FG, C_TITLE);
 
-    // Top border line (row 1)
-    draw_string(fb, 1, 1, "+--- USB COMMANDER (PENDRIVE) ---+", c_title, c_bg, 30);
-
-    // Path row (row 2)
-    char path_buf[32];
-    snprintf(path_buf, sizeof(path_buf), "Mappa: %-22.22s", current_path);
-    draw_string(fb, 1, 2, path_buf, c_frame, c_bg, 30);
-
-    // Separator line (row 3)
-    draw_string(fb, 1, 3, "+--------------------------------+", c_frame, c_bg, 30);
-
-    // File list rows (rows 4 to 17 = 14 visible files)
-    if (!usb_is_drive_mounted()) {
-        draw_string(fb, 1, 4, "  Nincs USB pendrive csatlakozva ", 12, c_bg, 30);
-        for (int r = 5; r <= 17; r++) {
-            draw_string(fb, 1, r, "", c_text, c_bg, 30);
-        }
-    } else if (file_count == 0) {
-        draw_string(fb, 1, 4, "  A mappa ures (.SNA/.Z80)       ", c_text, c_bg, 30);
-        for (int r = 5; r <= 17; r++) {
-            draw_string(fb, 1, r, "", c_text, c_bg, 30);
-        }
+    // Folder (row 2): the end of the path if it is too long
+    const char *path = current_path;
+    if (path[0] == '0' && path[1] == ':') path += 2;
+    uint8_t g[TEXT_COLS + 2];
+    draw_text(fb, 1, 2, "Mappa: ", 7, C_FRAME, C_BG);
+    uint8_t pg[128];
+    int pn = to_glyphs(path, pg, sizeof(pg));
+    int room = TEXT_COLS - 7;
+    if (pn > room) {
+        g[0] = GLYPH_DOTS;
+        memcpy(g + 1, pg + pn - (room - 1), (size_t)(room - 1));
+        draw_glyphs(fb, 8, 2, g, room, room, C_TEXT, C_BG);
     } else {
-        for (int i = 0; i < VISIBLE_FILES; i++) {
-            int file_idx = scroll_offset + i;
-            int row = 4 + i;
-            if (file_idx < file_count) {
-                bool is_sel = (file_idx == selected_idx);
-                uint8_t fg = is_sel ? 0 : (is_directory[file_idx] ? 14 : c_text);
-                uint8_t bg = is_sel ? 11 : c_bg;
+        draw_glyphs(fb, 8, 2, pg, pn, room, C_TEXT, C_BG);
+    }
+    draw_line(fb, 3, C_FRAME, C_BG);
 
-                char line[32];
-                if (is_directory[file_idx]) {
-                    snprintf(line, sizeof(line), " %c [%-24.24s] ", is_sel ? '>' : ' ', file_names[file_idx]);
-                } else {
-                    snprintf(line, sizeof(line), " %c  %-25.25s ", is_sel ? '>' : ' ', file_names[file_idx]);
-                }
-                draw_string(fb, 1, row, line, fg, bg, 30);
-            } else {
-                draw_string(fb, 1, row, "", c_text, c_bg, 30);
-            }
+    // File list (rows 4..19)
+    for (int i = 0; i < VISIBLE_FILES; i++) {
+        int row = LIST_ROW + i;
+        int idx = scroll_offset + i;
+        if (i == 0 && !usb_is_drive_mounted()) {
+            draw_text(fb, 1, row, " Nincs pendrive csatlakoztatva", TEXT_COLS, C_ERROR, C_BG);
+        } else if (i == 0 && file_count == 0) {
+            draw_text(fb, 1, row, "  Nincs betölthető fájl", TEXT_COLS, C_TEXT, C_BG);
+        } else if (usb_is_drive_mounted() && idx < file_count) {
+            draw_entry(fb, row, idx);
+        } else {
+            draw_text(fb, 1, row, "", TEXT_COLS, C_TEXT, C_BG);
         }
     }
+    draw_line(fb, LIST_ROW + VISIBLE_FILES, C_FRAME, C_BG);
 
-    // Bottom border line (row 18)
-    draw_string(fb, 1, 18, "+--------------------------------+", c_frame, c_bg, 30);
+    // Info (row 21): position / count, the loadable file types
+    int row = LIST_ROW + VISIBLE_FILES + 1;
+    if (file_count > 0 && usb_is_drive_mounted()) snprintf(buf, sizeof(buf), "%d/%d%s", selected_idx + 1, file_count,
+                                 file_count >= MAX_FILES ? "+" : "");
+    else buf[0] = '\0';
+    int ext_len = (int)strlen(mode_info[mode].exts);
+    int n = draw_text(fb, 1, row, buf, TEXT_COLS - ext_len - 1, C_DIM, C_BG);
+    (void)n;
+    draw_text(fb, 1 + TEXT_COLS - ext_len - 1, row, " ", 1, C_DIM, C_BG);
+    draw_text(fb, 1 + TEXT_COLS - ext_len, row, mode_info[mode].exts, ext_len, C_DIM, C_BG);
 
-    // Help Footer (rows 19 & 20)
-    draw_string(fb, 1, 19, " [JOY/NYIL]:Valaszt [ENTER]:Tolt ", c_title, c_bg, 30);
-    draw_string(fb, 1, 20, " [LOCK / ESC]: Vissza a jatekhoz ", c_frame, c_bg, 30);
+    // Help (rows 22..23)
+    draw_text(fb, 1, row + 1, "FEL/LE: lép   BAL/JOBB: lapoz", TEXT_COLS, C_FRAME, C_BG);
+    draw_text(fb, 1, row + 2, "RETURN/TŰZ: betölt ESC: vissza", TEXT_COLS, C_FRAME, C_BG);
+
+    // Status line (row 25): the last error, if any
+    draw_text(fb, 1, row + 3, "", TEXT_COLS, C_TEXT, C_BG);
+    draw_text(fb, 1, row + 4, status_msg, TEXT_COLS, C_ERROR, C_BG);
 }

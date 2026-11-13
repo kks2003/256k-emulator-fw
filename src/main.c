@@ -10,10 +10,21 @@
 #include "hardware/structs/sio.h"
 #include "hardware/pwm.h"
 #include "hardware/watchdog.h"
+#include "hardware/structs/bus_ctrl.h"
 
 #include "version.h"
 #include "usb_host.h"
 #include "commander.h"
+#include "fw_select.h"
+#include "gameboy.h"
+#include "primo/primo.h"
+#include "ht1080z/ht1080z.h"
+#include "sg1000/sg1000.h"
+#include "coleco/coleco.h"
+#include "msx/msx.h"
+#include "sms/sms.h"
+#include "jupace/jupace.h"
+#include "cpc/cpc.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -64,6 +75,7 @@ static uint audio_pwm_slice;
 #define REG_SYS_COMMAND       0x00
 #define REG_SCREEN_VIDEOMODE  0xA0
 #define REG_EMU_COMMAND       0xD0
+#define REG_FW_SLOTS          0xD8 // read: bit n = firmware slot n holds a valid image
 #define REG_EMU_KBD_BASE      0xE0 // 0xE0..0xE9: Direct 10 keyboard matrix rows (Row 0..9)
 
 // -----------------------------------------------------------------------------
@@ -94,6 +106,19 @@ static volatile uint8_t video_mode = 0;  // Default to Mode 0 (TVC Native Displa
 static volatile uint8_t register_select = 0;
 static volatile uint8_t register_kbd_row = 0;
 static volatile bool core0_vsync_trigger = false;
+
+// Emulator command written by the TVC (REG_EMU_COMMAND). The bus IRQ only
+// records it here; Core 0's main loop does the actual (slow) work, so the
+// IRQ always returns within a single Z80 bus cycle.
+#define EMU_CMD_NONE 0xFF
+static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
+
+// Valid firmware slots (bit n = slot n), checked once at boot (fw_select.h)
+static volatile uint8_t fw_slots_valid = 0;
+
+// Which emulator runs while emu_running (Core 0 only)
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC } emu_kind_t;
+static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
 
@@ -158,6 +183,7 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) data = video_mode;
                 else if (register_select == REG_EMU_COMMAND) data = emu_running ? 1 : 0;
+                else if (register_select == REG_FW_SLOTS) data = fw_slots_valid;
             }
             set_data_out(data);
             enable_data_bus();
@@ -175,35 +201,8 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 if (register_select == REG_SCREEN_VIDEOMODE) {
                     video_mode = data;
                 } else if (register_select == REG_EMU_COMMAND) {
-                    if (data == 1) {
-                        init_usb_host();
-                        spectrum_reset(&spectrum);
-                        commander_close();
-                        emu_running = true;
-                    } else if (data == 2) {
-                        init_usb_host();
-                        spectrum_reset(&spectrum);
-                        spectrum_load_dizzy(&spectrum);
-                        commander_close();
-                        emu_running = true;
-                    } else if (data == 3) {
-                        init_usb_host();
-                        spectrum_reset(&spectrum);
-                        spectrum_load_diag(&spectrum);
-                        commander_close();
-                        emu_running = true;
-                    } else if (data == 4) {
-                        init_usb_host();
-                        spectrum_reset(&spectrum);
-                        commander_open();
-                        emu_running = true;
-                    } else if (data == 0) {
-                        emu_running = false;
-                        commander_close();
-                        if (dma_channel_is_busy(AUDIO_DMA_CHAN)) dma_channel_abort(AUDIO_DMA_CHAN);
-                        pwm_set_gpio_level(PIN_SOUND_LO, 128);
-                        pwm_set_gpio_level(PIN_SOUND_HI, 128);
-                    }
+                    // Deferred to Core 0 (see process_emu_command)
+                    pending_emu_cmd = data;
                 } else if (register_select >= REG_EMU_KBD_BASE && register_select < (REG_EMU_KBD_BASE + 10)) {
                     tvc_kbd_matrix[register_select - REG_EMU_KBD_BASE] = data;
                 }
@@ -285,6 +284,18 @@ static void prepare_for_start_gfx_pio(void) {
 void core1_video_entry(void) {
     bool overlay_active = false;
 
+    // TVC bus handling lives on Core 1, next to the video loop (same split as
+    // the original TVC256k++ firmware). Core 0 runs USB (pico-pio-usb), which
+    // disables interrupts for every USB packet, including the 1 ms SOF; on the
+    // same core that made the card miss Z80 ROM fetches and crash the TVC.
+    bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_PROC1_BITS;
+
+    irq_set_exclusive_handler(IO_IRQ_BANK0, irq_handler_bus);
+    gpio_set_irq_enabled(PIN_EXPn, GPIO_IRQ_EDGE_FALL, true);
+    gpio_set_irq_enabled(PIN_SLOTn, GPIO_IRQ_EDGE_FALL, true);
+    irq_set_priority(IO_IRQ_BANK0, 0x00);
+    irq_set_enabled(IO_IRQ_BANK0, true);
+
     while (1) {
         if (video_mode == 0) {
             // Mode 0: TVC native display active, overlay disabled
@@ -361,37 +372,186 @@ static void init_tables(void) {
     }
 }
 
-static uint32_t last_reset_time_ms = 0;
+static void stop_audio(void) {
+    if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
+        dma_channel_abort(AUDIO_DMA_CHAN);
+    }
+    pwm_set_gpio_level(PIN_SOUND_LO, 128);
+    pwm_set_gpio_level(PIN_SOUND_HI, 128);
+}
+
+// The emulators share the machine RAM (emu_mem.h): the Spectrum is set up
+// from scratch (ROM included) whenever it is started.
+static void restart_spectrum_model(spectrum_model_t model) {
+    spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
+    spectrum_init_model(&spectrum, tvc_overlay_fb[fb_render_idx], model);
+}
+
+static void restart_spectrum(void) {
+    restart_spectrum_model(SPECTRUM_48K);
+}
+
+static void fill_silence(uint32_t *buf) {
+    for (int i = 0; i < AUDIO_SAMPLES_PER_FRAME; i++) buf[i] = (128u << 16) | 128u;
+}
+
+// Executes the command the TVC wrote to REG_EMU_COMMAND (runs on Core 0).
+static void process_emu_command(void) {
+    uint8_t cmd = pending_emu_cmd;
+    if (cmd == EMU_CMD_NONE) return;
+    pending_emu_cmd = EMU_CMD_NONE;
+
+    switch (cmd) {
+        case 0: // Stop
+            emu_running = false;
+            commander_close();
+            stop_audio();
+            break;
+        case 1: // ZX Spectrum 48K BASIC
+            emu_kind = EMU_KIND_SPECTRUM;
+            restart_spectrum();
+            commander_close();
+            emu_running = true;
+            break;
+        case 4: // USB Commander
+            emu_kind = EMU_KIND_SPECTRUM;
+            restart_spectrum();
+            commander_open_mode(COMMANDER_MODE_SPECTRUM);
+            emu_running = true;
+            break;
+        case 6: { // Microkey Primo (ROM from the pendrive, see primo/primo.h)
+            emu_kind = EMU_KIND_PRIMO;
+            const char *err = primo_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            commander_close();
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_PRIMO);
+                commander_set_status(err);
+            }
+            emu_running = true;
+            break;
+        }
+        case 10: { // ColecoVision (BIOS and cartridge from the pendrive)
+            emu_kind = EMU_KIND_COLECO;
+            commander_close();
+            const char *err = coleco_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_COLECO);
+                commander_set_status(err);
+            }
+            emu_running = true;
+            break;
+        }
+        case 11: // MSX1 with C-BIOS (cartridge from the pendrive)
+            emu_kind = EMU_KIND_MSX;
+            commander_close();
+            msx_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            emu_running = true;
+            break;
+        case 15: { // Amstrad CPC 6128 (ROMs from the pendrive, see cpc/cpc.h)
+            emu_kind = EMU_KIND_CPC;
+            commander_close();
+            const char *err = cpc_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_CPC);
+                commander_set_status(err);
+            }
+            emu_running = true;
+            break;
+        }
+        case 14: { // Jupiter Ace (ROM from the pendrive, see jupace/jupace.h)
+            emu_kind = EMU_KIND_JUPACE;
+            commander_close();
+            const char *err = jupace_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_JUPACE);
+                commander_set_status(err);
+            }
+            emu_running = true;
+            break;
+        }
+        case 12: // Sega Master System (cartridge from the pendrive)
+        case 13: // Sega Game Gear
+            emu_kind = EMU_KIND_SMS;
+            commander_close();
+            if (sms_start(cmd == 13, tvc_overlay_fb[0], tvc_overlay_fb[1]) != NULL) {
+                commander_open_mode(cmd == 13 ? COMMANDER_MODE_GG : COMMANDER_MODE_SMS);
+            }
+            emu_running = true;
+            break;
+        case 9: // Sega SG-1000 (cartridge from the pendrive)
+            emu_kind = EMU_KIND_SG1000;
+            commander_close();
+            if (sg1000_start(tvc_overlay_fb[0], tvc_overlay_fb[1]) != NULL) {
+                commander_open_mode(COMMANDER_MODE_SG1000);
+            }
+            emu_running = true;
+            break;
+        case 8: // ZX Spectrum 128K (ROMs and AY sound built in)
+            emu_kind = EMU_KIND_SPECTRUM;
+            restart_spectrum_model(SPECTRUM_128K);
+            commander_close();
+            emu_running = true;
+            break;
+        case 7: { // HT-1080Z (ROMs from the pendrive, see ht1080z/ht1080z.h)
+            emu_kind = EMU_KIND_HT1080Z;
+            const char *err = ht1080z_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            commander_close();
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_HT1080Z);
+                commander_set_status(err);
+            }
+            emu_running = true;
+            break;
+        }
+        case 5: // Nintendo Game Boy (ROM from the pendrive, see gameboy.h)
+            emu_kind = EMU_KIND_GAMEBOY;
+            fill_silence(audio_buffers[0]);
+            fill_silence(audio_buffers[1]);
+            gameboy_draw_border(tvc_overlay_fb[0]);
+            gameboy_draw_border(tvc_overlay_fb[1]);
+            if (gameboy_resume() != NULL) {
+                commander_open_mode(COMMANDER_MODE_GAMEBOY);
+            } else {
+                commander_close();
+            }
+            emu_running = true;
+            break;
+        default:
+            if (cmd > EMU_CMD_BOOT_SLOT_BASE && cmd < EMU_CMD_BOOT_SLOT_BASE + FW_SLOT_COUNT) {
+                // (slot 0 is this firmware itself: nothing to switch to)
+                // Switch to another firmware image (e.g. the original TVC256k++
+                // firmware). The TVC waits in its own RAM meanwhile, then does
+                // a cold reset so the new firmware's card init runs.
+                emu_running = false;
+                video_mode = 0;
+                stop_audio();
+                fw_select_reboot_into((uint8_t)(cmd - EMU_CMD_BOOT_SLOT_BASE));
+                // Only returns if the slot is empty: stay in this firmware
+            }
+            break;
+    }
+}
+
 static bool reset_pressed_latched = false;
 
 static void check_tvc_reset(void) {
     if (gpio_get(PIN_RESET) == 0) {
         if (!reset_pressed_latched) {
             reset_pressed_latched = true;
-            uint32_t now = to_ms_since_boot(get_absolute_time());
-            uint32_t diff = now - last_reset_time_ms;
-            last_reset_time_ms = now;
-
-            if (diff < 1200 && diff > 80) {
-                // Pressed TWICE quickly (within 1.2s) -> Double Reset -> Reboot RP2350
-                watchdog_reboot(0, 0, 0);
-            } else {
-                // SINGLE RESET (or first press):
-                // Stop emulation, turn off overlay, return cleanly to TVC BASIC!
-                video_mode = 0;
-                emu_running = false;
-                commander_close();
-                if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
-                    dma_channel_abort(AUDIO_DMA_CHAN);
-                }
-                pwm_set_gpio_level(PIN_SOUND_LO, 128);
-                pwm_set_gpio_level(PIN_SOUND_HI, 128);
-                pio_sm_set_enabled(pio0, 0, false);
-                pio_sm_set_pins64(pio0, 0, 1ull << PIN_EXTC);
-                gpio_put(PIN_EXTC, 1);
-                spectrum_reset(&spectrum);
-                memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
-            }
+            // TVC RESET: stop emulation, turn off overlay, return to TVC BASIC.
+            // The card itself must NOT reboot here: the TVC reads the card's
+            // I/O ROM right after reset, so a rebooting RP2350 (the former
+            // "double reset -> watchdog_reboot") left the TVC without the
+            // card (no EXT menu) or crashed it.
+            // The overlay PIO belongs to Core 1: video_mode = 0 makes it
+            // switch the overlay off (EXTC = 1) at the end of the frame.
+            video_mode = 0;
+            emu_running = false;
+            pending_emu_cmd = EMU_CMD_NONE;
+            commander_close();
+            stop_audio();
+            spectrum_reset(&spectrum);
+            memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
         }
     } else {
         reset_pressed_latched = false;
@@ -399,6 +559,13 @@ static void check_tvc_reset(void) {
 }
 
 int main(void) {
+    // 0. Another firmware image selected from the TVC menu? Jump into it
+    //    before touching any hardware (see fw_select.h).
+    fw_select_boot_check();
+    for (uint8_t slot = 0; slot < FW_SLOT_COUNT; slot++) {
+        if (fw_select_slot_valid(slot)) fw_slots_valid |= (uint8_t)(1u << slot);
+    }
+
     // 1. Voltage & System Clock: 336 MHz @ 1.25V (Official TVC256k++ config)
     vreg_set_voltage(VREG_VOLTAGE_1_25);
     sleep_ms(10);
@@ -447,12 +614,7 @@ int main(void) {
     memcpy(tvc_rom_space, tvc_boot_rom, sizeof(tvc_boot_rom));
     memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
 
-    // 4. Register Bus Interrupt Handler on Core 0
-    irq_set_exclusive_handler(IO_IRQ_BANK0, irq_handler_bus);
-    gpio_set_irq_enabled(PIN_EXPn, GPIO_IRQ_EDGE_FALL, true);
-    gpio_set_irq_enabled(PIN_SLOTn, GPIO_IRQ_EDGE_FALL, true);
-    irq_set_priority(IO_IRQ_BANK0, 0x00);
-    irq_set_enabled(IO_IRQ_BANK0, true);
+    // 4. Bus Interrupt Handler is registered on Core 1 (core1_video_entry)
 
     // 5. Initialize Precomputed Tables & Framebuffers
     init_tables();
@@ -493,15 +655,25 @@ int main(void) {
     }
     sleep_ms(20);
 
+    // USB host is started once, here on Core 0 (its SOF timer and all USB
+    // traffic stay on this core, away from the TVC bus IRQ on Core 1).
+    init_usb_host();
+
+    // 8 MB PSRAM (Game Boy ROMs). Core 1 serves the TVC bus meanwhile; it runs
+    // from RAM, so the QMI direct-mode setup of the PSRAM does not disturb it.
+    gameboy_init_hw();
+
     // 10. Core 0 Main Loop: Spectrum Emulation Engine
     while (1) {
         check_tvc_reset();
+        process_emu_command();
 
         if (emu_running) {
             // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host
             while (!core0_vsync_trigger && emu_running) {
                 usb_host_poll();
                 check_tvc_reset();
+                process_emu_command();
                 tight_loop_contents();
             }
             core0_vsync_trigger = false;
@@ -522,13 +694,81 @@ int main(void) {
             // Point emulator audio rendering to current back-buffer
             spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
 
+            if (emu_kind == EMU_KIND_GAMEBOY) {
+                usb_host_poll();
+                uint8_t *fb = tvc_overlay_fb[fb_render_idx];
+                bool was_commander = commander_is_active();
+                if (was_commander) {
+                    fill_silence(audio_buffers[audio_render_buf_idx]);
+                    commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
+                    if (commander_is_active()) {
+                        commander_render(fb);
+                    } else {
+                        // Commander closed: clear its leftovers in both buffers
+                        gameboy_draw_border(tvc_overlay_fb[0]);
+                        gameboy_draw_border(tvc_overlay_fb[1]);
+                    }
+                } else {
+                    gameboy_run_tvc_frame(fb, audio_buffers[audio_render_buf_idx],
+                                          (const uint8_t *)tvc_kbd_matrix);
+                }
+
+                uint8_t cur = fb_render_idx;
+                fb_render_idx = fb_display_idx;
+                fb_display_idx = cur;
+                spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
+                continue;
+            }
+
             // Service USB Host tasks
             usb_host_poll();
 
             if (commander_is_active()) {
                 // USB Commander active: update UI and render over display
+                fill_silence(audio_buffers[audio_render_buf_idx]);
                 commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
-                commander_render(tvc_overlay_fb[fb_render_idx]);
+                if (commander_is_active()) {
+                    commander_render(tvc_overlay_fb[fb_render_idx]);
+                } else if (emu_kind == EMU_KIND_PRIMO || emu_kind == EMU_KIND_HT1080Z ||
+                           emu_kind == EMU_KIND_SG1000 || emu_kind == EMU_KIND_COLECO ||
+                           emu_kind == EMU_KIND_MSX || emu_kind == EMU_KIND_SMS ||
+                           emu_kind == EMU_KIND_JUPACE || emu_kind == EMU_KIND_CPC) {
+                    // Commander closed: clear its leftovers in the border
+                    memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
+                    memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
+                }
+            } else if (emu_kind == EMU_KIND_PRIMO) {
+                primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                    audio_buffers[audio_render_buf_idx],
+                                    (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_CPC) {
+                cpc_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                  audio_buffers[audio_render_buf_idx],
+                                  (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_JUPACE) {
+                jupace_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                     audio_buffers[audio_render_buf_idx],
+                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_SMS) {
+                sms_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                  audio_buffers[audio_render_buf_idx],
+                                  (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_MSX) {
+                msx_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                  audio_buffers[audio_render_buf_idx],
+                                  (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_COLECO) {
+                coleco_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                     audio_buffers[audio_render_buf_idx],
+                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_SG1000) {
+                sg1000_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                     audio_buffers[audio_render_buf_idx],
+                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_HT1080Z) {
+                ht1080z_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                      audio_buffers[audio_render_buf_idx],
+                                      (const uint8_t *)tvc_kbd_matrix);
             } else {
                 // Normal game running
                 spectrum_update_tvc_keyboard(&spectrum, (const uint8_t *)tvc_kbd_matrix);
@@ -542,9 +782,9 @@ int main(void) {
             spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
         } else {
             // Idle loop while TVC is in native mode / boot menu.
-            // NO USB polling, NO sleep_ms, NO blocking, NO interrupt delays!
-            // Core 0 is immediately available to service IO_IRQ_BANK0 for TVC bus!
-            tight_loop_contents();
+            // The TVC bus is served by Core 1, so USB can be polled freely
+            // here (keeps the pendrive enumerated and mounted).
+            usb_host_poll();
         }
     }
 
