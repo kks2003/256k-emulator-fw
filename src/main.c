@@ -92,10 +92,13 @@ static volatile uint8_t fb_display_idx = 0; // Read by Core 1 video loop
 static volatile uint8_t fb_render_idx  = 1; // Written by Core 0 Spectrum engine
 
 // Double-buffered line buffer for DMA transfer to PIO (256 bytes per scanline)
-static uint8_t line_buffer[2][256] __attribute__((aligned(4)));
-
-// Fast nibble expansion lookup table (converts 1 byte [2x 4-bit pixels] to 2 bytes)
-static uint16_t nibble_table[256];
+// and the nibble expansion table (1 byte = 2 pixels -> 2 bytes). Both live in
+// the SCRATCH_X bank, used only by Core 1 (and its stack): in the main SRAM
+// the emulators' heavy traffic on the same banks delayed the low-priority
+// video DMA, and the overlay stayed black (seen on the real card when the
+// build layout put line_buffer next to the machine RAM).
+static uint8_t __scratch_x("overlay_lines") line_buffer[2][256] __attribute__((aligned(4)));
+static uint16_t __scratch_x("overlay_nibbles") nibble_table[256];
 
 // Lock-free keyboard matrix state updated by Z80 bus handler
 static volatile uint8_t tvc_kbd_matrix[16];
@@ -288,7 +291,7 @@ void core1_video_entry(void) {
     // the original TVC256k++ firmware). Core 0 runs USB (pico-pio-usb), which
     // disables interrupts for every USB packet, including the 1 ms SOF; on the
     // same core that made the card miss Z80 ROM fetches and crash the TVC.
-    bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_PROC1_BITS;
+    bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_PROC1_BITS | BUSCTRL_BUS_PRIORITY_DMA_R_BITS;
 
     irq_set_exclusive_handler(IO_IRQ_BANK0, irq_handler_bus);
     gpio_set_irq_enabled(PIN_EXPn, GPIO_IRQ_EDGE_FALL, true);
@@ -633,6 +636,7 @@ int main(void) {
     channel_config_set_write_increment(&dma_cfg, false);
     channel_config_set_dreq(&dma_cfg, pio_get_dreq(pio0, 0, true));
     channel_config_set_transfer_data_size(&dma_cfg, DMA_SIZE_32);
+    channel_config_set_high_priority(&dma_cfg, true);   // the overlay must never wait
     dma_channel_configure(0, &dma_cfg, &pio0->txf[0], NULL, 64, false);
 
     // Initialize Audio Subsystem (GPIO 46/47, PWM, DMA Channel 2)
