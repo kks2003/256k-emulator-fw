@@ -832,7 +832,7 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.15.0     USB / pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.15.1     USB / pendrive", 0
 	db 2, 3, INK_TITLE, "==============================", 0
 	db 2, 19, INK_TITLE, "==============================", 0
 	db 2, 20, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
@@ -905,7 +905,7 @@ txt_basic:     db "Vissza a TVC BASIC-be   ", 0
 
 msg_confirm_orig:
 	db "Az eredeti 256k++ firmware a\r\n"
-	db "kikapcsol", a_, "sig. Indul? (I/N)", 0
+	db "kikapcsol", a_, "sig. Indulhat? (I/N)", 0
 
 msg_no_orig:
 	db "Az eredeti firmware hi", a_, "nyzik!\r\n"
