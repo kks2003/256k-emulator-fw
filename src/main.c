@@ -376,9 +376,13 @@ static void stop_audio(void) {
 
 // The emulators share the machine RAM (emu_mem.h): the Spectrum is set up
 // from scratch (ROM included) whenever it is started.
-static void restart_spectrum(void) {
-    spectrum_init(&spectrum, tvc_overlay_fb[fb_render_idx]);
+static void restart_spectrum_model(spectrum_model_t model) {
     spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
+    spectrum_init_model(&spectrum, tvc_overlay_fb[fb_render_idx], model);
+}
+
+static void restart_spectrum(void) {
+    restart_spectrum_model(SPECTRUM_48K);
 }
 
 static void fill_silence(uint32_t *buf) {
@@ -420,6 +424,12 @@ static void process_emu_command(void) {
             emu_running = true;
             break;
         }
+        case 8: // ZX Spectrum 128K (ROMs and AY sound built in)
+            emu_kind = EMU_KIND_SPECTRUM;
+            restart_spectrum_model(SPECTRUM_128K);
+            commander_close();
+            emu_running = true;
+            break;
         case 7: { // HT-1080Z (ROMs from the pendrive, see ht1080z/ht1080z.h)
             emu_kind = EMU_KIND_HT1080Z;
             const char *err = ht1080z_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
@@ -437,7 +447,7 @@ static void process_emu_command(void) {
             fill_silence(audio_buffers[1]);
             gameboy_draw_border(tvc_overlay_fb[0]);
             gameboy_draw_border(tvc_overlay_fb[1]);
-            if (!gameboy_has_rom()) {
+            if (gameboy_resume() != NULL) {
                 commander_open_mode(COMMANDER_MODE_GAMEBOY);
             } else {
                 commander_close();

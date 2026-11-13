@@ -3,9 +3,18 @@
 
 static uint8_t machine_ram[EMU_MACHINE_RAM_SIZE] __attribute__((aligned(4)));
 static bool psram_present = false;
+static int machine_ram_owner = EMU_OWNER_NONE;
 
 uint8_t *emu_machine_ram(void) {
     return machine_ram;
+}
+
+void emu_machine_ram_claim(int owner) {
+    machine_ram_owner = owner;
+}
+
+int emu_machine_ram_owner(void) {
+    return machine_ram_owner;
 }
 
 bool emu_psram_init(void) {

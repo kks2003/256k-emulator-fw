@@ -311,7 +311,8 @@ const char *primo_start(uint8_t *fb0, uint8_t *fb1) {
     ready = false;
     memset(&pr, 0, sizeof(pr));
     pr.mem = emu_machine_ram();
-    memset(pr.mem, 0, EMU_MACHINE_RAM_SIZE);
+    emu_machine_ram_claim(EMU_OWNER_PRIMO);
+    memset(pr.mem, 0, 0x10000);
 
     const char *err = sysrom_load(primo_rom_names, pr.mem, 0x4000);
     if (err) return err;

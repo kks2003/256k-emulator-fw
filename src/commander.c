@@ -59,10 +59,10 @@ static void set_status(const char *fmt, ...) {
     va_end(ap);
 }
 
-// Snapshot load buffer: 48K .SNA is exactly 49179 bytes, an uncompressed
-// v3 .Z80 is at most 32 + 55 + 3 * (3 + 16384) = 49248 bytes.
-#define SNAPSHOT_BUF_SIZE 49408
-static uint8_t sna_buffer[SNAPSHOT_BUF_SIZE];
+// Bounce buffer for copying files from the pendrive into PSRAM: every file
+// (snapshot, ROM, tape, program) is loaded into PSRAM first (emu_mem.h)
+#define BOUNCE_SIZE 4096
+static uint8_t sna_buffer[BOUNCE_SIZE];
 
 static bool has_extension(const char *name, const char *ext) {
     size_t nl = strlen(name);
@@ -255,31 +255,21 @@ static void load_tape_or_program(const char *path, const char *name) {
         err = (mode == COMMANDER_MODE_PRIMO) ? primo_insert_tape(emu_psram(EMU_PSRAM_TAPE), size)
                                              : ht1080z_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
     } else {
-        FIL fil;
-        UINT got = 0;
-        if (f_open(&fil, path, FA_READ) != FR_OK) {
-            set_status("Nem nyithato meg");
-            return;
-        }
-        FRESULT res = f_read(&fil, sna_buffer, sizeof(sna_buffer), &got);
-        bool too_big = f_size(&fil) > sizeof(sna_buffer);
-        f_close(&fil);
-        if (res != FR_OK || too_big) {
-            set_status(too_big ? "Tul nagy .PP fajl" : "Olvasasi hiba");
-            return;
-        }
+        const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
+        size_t got = 0;
+        if (!load_file_to_psram(path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &got)) return;
         if (mode == COMMANDER_MODE_PRIMO && has_extension(name, ".pri")) {
             // .PRI -> tape image in PSRAM, then LOAD on the Primo
             char tape_name[17];
             size_t nl = 0;
             while (name[nl] && name[nl] != '.' && nl < 16) { tape_name[nl] = name[nl]; nl++; }
             tape_name[nl] = '\0';
-            err = primo_pri_to_ptp(sna_buffer, got, tape_name, emu_psram(EMU_PSRAM_TAPE),
+            err = primo_pri_to_ptp(file, got, tape_name, emu_psram(EMU_PSRAM_TAPE),
                                    emu_psram_ok() ? EMU_PSRAM_TAPE_MAX : 0, &size);
             if (!err) err = primo_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
         } else {
-            err = (mode == COMMANDER_MODE_PRIMO) ? primo_quickload(sna_buffer, got)
-                                                 : ht1080z_load_cmd(sna_buffer, got);
+            err = (mode == COMMANDER_MODE_PRIMO) ? primo_quickload(file, got)
+                                                 : ht1080z_load_cmd(file, got);
         }
     }
     if (err) {
@@ -337,42 +327,15 @@ static void load_selected_file(spectrum_t *spec) {
         return;
     }
 
-    FIL fil;
-    FRESULT res = f_open(&fil, full_path, FA_READ);
-    if (res != FR_OK) {
-        set_status("Nem nyithato meg (%d)", (int)res);
+    // Spectrum snapshot (.SNA / .Z80, 48K or 128K): via PSRAM
+    size_t fsize = 0;
+    const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
+    if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &fsize)) return;
+    const char *err = spectrum_load_snapshot(spec, file, fsize,
+                                             has_extension(file_names[selected_idx], ".sna"));
+    if (err) {
+        set_status("%s", err);
         return;
-    }
-
-    FSIZE_t fsize = f_size(&fil);
-    bool is_sna = has_extension(file_names[selected_idx], ".sna");
-    if (is_sna && fsize != 49179) {
-        f_close(&fil);
-        set_status(fsize > 49179 ? "128K .SNA nem tamogatott" : "Hibas .SNA meret");
-        return;
-    }
-    if (fsize > sizeof(sna_buffer)) {
-        f_close(&fil);
-        set_status("Tul nagy (128K?) .Z80");
-        return;
-    }
-
-    UINT bytes_read = 0;
-    res = f_read(&fil, sna_buffer, (UINT)fsize, &bytes_read);
-    f_close(&fil);
-    if (res != FR_OK || bytes_read != fsize) {
-        set_status("Olvasasi hiba (%d)", (int)res);
-        return;
-    }
-
-    if (is_sna) {
-        spectrum_load_sna(spec, sna_buffer, bytes_read);
-    } else {
-        const char *err = spectrum_load_z80(spec, sna_buffer, bytes_read);
-        if (err) {
-            set_status("%s", err);
-            return;
-        }
     }
     status_msg[0] = '\0';
     commander_close();

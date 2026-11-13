@@ -261,7 +261,8 @@ const char *ht1080z_start(uint8_t *fb0, uint8_t *fb1) {
     ready = false;
     memset(&ht, 0, sizeof(ht));
     ht.mem = emu_machine_ram();
-    memset(ht.mem, 0, EMU_MACHINE_RAM_SIZE);
+    emu_machine_ram_claim(EMU_OWNER_HT1080Z);
+    memset(ht.mem, 0, 0x10000);
 
     const char *err = sysrom_load(ht_rom_names, ht.mem, HT_ROM_SIZE);
     if (err) return err;

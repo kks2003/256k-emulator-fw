@@ -34,6 +34,9 @@ uint8_t *gameboy_rom_buffer(size_t *max_size);
 // Returns NULL on success, otherwise a short error text (<= 28 chars).
 const char *gameboy_start(size_t rom_size);
 bool gameboy_has_rom(void);
+// Continue the loaded game; restarts it if its state was overwritten by
+// another machine. Returns NULL or an error text.
+const char *gameboy_resume(void);
 
 // Run the emulation for one 50 Hz TVC frame: draw into fb (256x240 4bpp) and
 // render the sound into audio_buf (882 samples of (L << 16) | R, 8-bit PWM).

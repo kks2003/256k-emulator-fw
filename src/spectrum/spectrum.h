@@ -2,6 +2,7 @@
 #define SPECTRUM_H
 
 #include "z80bus.h"
+#include "ay8912.h"
 #include "z80emu.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -11,7 +12,11 @@
 extern "C" {
 #endif
 
-#define CYCLES_PER_FRAME        69888 // 3.5 MHz / 50 Hz
+#define CYCLES_PER_FRAME        69888 // 48K: 3.5 MHz / 50 Hz
+#define CYCLES_PER_FRAME_128    70908 // 128K: 3.5469 MHz, 228 x 311 T-states
+#define SPECTRUM128_AY_CLOCK    1773450 // 17.7345 MHz / 10
+
+typedef enum { SPECTRUM_48K = 0, SPECTRUM_128K } spectrum_model_t;
 #define AUDIO_SAMPLES_PER_FRAME 882   // 44.1 kHz / 50 Hz
 
 typedef struct spectrum_s {
@@ -19,9 +24,18 @@ typedef struct spectrum_s {
     // the spectrum_t pointer is the z80emu context (see z80bus.h)
     z80_bus_t bus;
 
-    // 64 KB memory (0x0000-0x3FFF: ROM, 0x4000-0xFFFF: RAM), points into the
-    // machine RAM shared by all emulators (emu_mem.h): only one runs at a time
+    // Machine RAM shared by all emulators (emu_mem.h): only one runs at a time.
+    // 48K: flat 64 kB (0x0000-0x3FFF ROM copy, 0x4000-0xFFFF RAM).
+    // 128K: RAM banks 0..7 of 16 kB each; the ROMs stay in flash.
     uint8_t *memory;
+
+    spectrum_model_t model;
+    int cycles_per_frame;
+    uint8_t port_7ffd;          // 128K paging: bits 0-2 RAM at 0xC000, 3 screen,
+                                // 4 ROM, 5 lock
+    const uint8_t *screen;      // displayed bitmap + attributes (6912 bytes)
+    ay_t ay;                    // 128K sound chip
+    uint16_t ay_buf[AY_SAMPLES_PER_FRAME];
 
     // Z80 CPU state
     Z80_STATE state;
@@ -52,7 +66,8 @@ typedef struct spectrum_s {
     uint8_t *framebuffer;
 } spectrum_t;
 
-void spectrum_init(spectrum_t *spec, uint8_t *framebuffer);
+void spectrum_init(spectrum_t *spec, uint8_t *framebuffer);   // 48K
+void spectrum_init_model(spectrum_t *spec, uint8_t *framebuffer, spectrum_model_t model);
 void spectrum_reset(spectrum_t *spec);
 void spectrum_step_frame(spectrum_t *spec);
 
@@ -63,7 +78,12 @@ void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val, int cycles);
 void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix);
 
 // Load snapshots
-bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size);
+bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size); // 48K only
+
+// Load a .SNA (48K: 49179 bytes, 128K: 131103 / 147487 bytes) or .Z80 (v1-v3,
+// 48K or 128K) snapshot; switches the machine model as needed.
+// Returns NULL on success, otherwise a short error text.
+const char *spectrum_load_snapshot(spectrum_t *spec, const uint8_t *data, size_t size, bool is_sna);
 
 // Load a 48K .Z80 snapshot (v1, v2, v3; compressed or not).
 // Returns NULL on success, otherwise a short (<= 28 char) error text.

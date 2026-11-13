@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.6.3`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.7.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -21,7 +21,7 @@ A TVC számítógép ebben a felállásban egy intelligens „retro terminálké
 
 | Rendszer | Felbontás | Natív illeszkedés | Státusz |
 | :--- | :---: | :---: | :---: |
-| **Sinclair ZX Spectrum 48K** | **256 × 192** | **100% pixel-pontos (24 px border)** | 🟢 Kész / Tesztelés alatt |
+| **Sinclair ZX Spectrum 48K / 128K** | **256 × 192** | **100% pixel-pontos (24 px border)** | 🟢 Kész / Tesztelés alatt |
 | **Nintendo Game Boy (Classic)** | 160 × 144 | Középre zárt ablakban kerettel | 🟠 Kísérleti (Peanut-GB + minigb_apu hang) |
 | **ColecoVision / Sega SG-1000** | 256 × 192 | 100% pixel-pontos | 🟡 Tervezett |
 | **Commodore VIC-20** | 176 × 184 | Kényelmesen elfér a 256 pixelben | 🟡 Tervezett |
@@ -98,6 +98,13 @@ A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a b
 | **Beépített TVC Botkormány: Tűz** (benyomás) | `SPACE` és `0` | Tűzgomb |
 
 A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×8 mátrix) és a MAME `tvc.cpp` alapján van beállítva.
+
+### 🎵 ZX Spectrum 128K (menü [7])
+
+A 128K-s Spectrum: 128 kB RAM (8 lapozható bank, 0x7FFD port), a két 128K ROM (az Amstrad engedélyével terjeszthető, a Fuse emulátor ROM-jai, MAME CRC-vel ellenőrizve) és az **AY-3-8912 hangchip** (3 hangcsatorna, zaj, burkológörbe; a regiszterírások a képkockán belüli pontos idejükön hatnak). A hang a kártya 16 bites DAC-ján szól, a csipogóval keverve.
+
+- A 128K-s menüben a TVC SHIFT + 6 / 7 (= Spectrum CAPS SHIFT + 6 / 7) lép, ENTER választ.
+- A USB Commander (menü [2], vagy LOCK) a 128K-s `.SNA` (131103 / 147487 bájt) és `.Z80` (v2/v3, 128K) snapshotokat is betölti, és magától átvált 128K-ra; a 48K-s snapshotokhoz vissza 48K-ra.
 
 ### 🎮 Game Boy (menü [3], kísérleti)
 

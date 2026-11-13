@@ -23,19 +23,23 @@ static void audio_write(const uint16_t addr, const uint8_t val) { minigb_apu_aud
 #define AUDIO_FIFO_LEN    4096                 // stereo samples (power of 2)
 #define APU_FRAME_MAX 1480                      // >= AUDIO_SAMPLES_TOTAL (2 x 738 at 44.1 kHz)
 static audio_sample_t apu_frame[APU_FRAME_MAX];
-static uint32_t audio_fifo[AUDIO_FIFO_LEN];    // packed 8-bit PWM levels (L << 16) | R
+static uint16_t audio_fifo[AUDIO_FIFO_LEN];    // 16-bit DAC values (mono)
 static uint32_t fifo_wr, fifo_rd;
 static uint32_t last_sample = (128u << 16);  // DAC mid level (0x8000)
 
 // The card's two sound pins form ONE 16-bit DAC (as in the original
 // TVC256k++ firmware): PWM channel A (GPIO46) = low byte, B (GPIO47) = high
 // byte, packed as (high << 16) | low. Left + right are mixed to mono.
-static inline uint32_t dac16(int32_t l, int32_t r) {
+static inline uint16_t dac16(int32_t l, int32_t r) {
     // APU output per side: 4 channels of +-VOL_INIT_MAX (= 32767 / 8)
     int32_t v = l + r + 32768;
     if (v < 0) v = 0;
     if (v > 65535) v = 65535;
-    return ((uint32_t)(v >> 8) << 16) | ((uint32_t)v & 0xFF);
+    return (uint16_t)v;
+}
+
+static inline uint32_t dac_pack(uint16_t v) {
+    return ((uint32_t)(v >> 8) << 16) | (v & 0xFFu);
 }
 
 static void audio_push_gb_frame(void) {
@@ -49,7 +53,7 @@ static void audio_push_gb_frame(void) {
 
 static void audio_pop_tvc_frame(uint32_t *out) {
     for (int i = 0; i < TVC_AUDIO_SAMPLES; i++) {
-        if (fifo_rd != fifo_wr) last_sample = audio_fifo[fifo_rd++ & (AUDIO_FIFO_LEN - 1)];
+        if (fifo_rd != fifo_wr) last_sample = dac_pack(audio_fifo[fifo_rd++ & (AUDIO_FIFO_LEN - 1)]);
         if (out) out[i] = last_sample;                    // underrun: hold the level
     }
     // Keep the latency low (at most ~3 TVC frames buffered)
@@ -71,7 +75,13 @@ static void audio_pop_tvc_frame(uint32_t *out) {
 static const uint8_t gb_shade_to_tvc[4] = { 15, 7, 8, 0 };
 #define GB_BORDER_COLOUR 0
 
-static struct gb_s gb;
+// The Game Boy state (~17 kB) lives in the shared machine RAM (emu_mem.h);
+// if another machine ran meanwhile, the game is restarted from the ROM that
+// is still in PSRAM.
+static struct gb_s *gbp;
+#define gb (*gbp)
+_Static_assert(sizeof(struct gb_s) <= EMU_MACHINE_RAM_SIZE, "Game Boy state must fit the machine RAM");
+static size_t last_rom_size = 0;
 static bool psram_ok = false;
 static bool rom_loaded = false;
 static uint8_t *rom;       // cached XIP alias of the PSRAM
@@ -133,10 +143,19 @@ uint8_t *gameboy_rom_buffer(size_t *max_size) {
 }
 
 bool gameboy_has_rom(void) {
-    return rom_loaded;
+    return rom_loaded && emu_machine_ram_owner() == EMU_OWNER_GAMEBOY;
+}
+
+const char *gameboy_resume(void) {
+    if (gameboy_has_rom()) return NULL;
+    if (last_rom_size == 0) return "Nincs betoltott GB ROM";
+    return gameboy_start(last_rom_size);
 }
 
 const char *gameboy_start(size_t rom_size) {
+    gbp = (struct gb_s *)emu_machine_ram();
+    emu_machine_ram_claim(EMU_OWNER_GAMEBOY);
+    last_rom_size = 0;
     rom_loaded = false;
     if (!psram_ok) return "Nincs PSRAM a kartyan";
     if (rom_size < 0x150) return "Hibas GB ROM (rovid)";
@@ -165,6 +184,7 @@ const char *gameboy_start(size_t rom_size) {
     gb.direct.joypad = 0xFF; // all released (active low)
     lock_latched = true;     // the key that started us may still be held
     rom_loaded = true;
+    last_rom_size = rom_size;
     return NULL;
 }
 
