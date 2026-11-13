@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.10.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.11.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -101,12 +101,12 @@ A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a b
 
 A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×8 mátrix) és a MAME `tvc.cpp` alapján van beállítva.
 
-### 🎵 ZX Spectrum 128K (menü [7])
+### 🎵 ZX Spectrum 128K (menü [3])
 
 A 128K-s Spectrum: 128 kB RAM (8 lapozható bank, 0x7FFD port), a két 128K ROM (az Amstrad engedélyével terjeszthető, a Fuse emulátor ROM-jai, MAME CRC-vel ellenőrizve) és az **AY-3-8912 hangchip** (3 hangcsatorna, zaj, burkológörbe; a regiszterírások a képkockán belüli pontos idejükön hatnak). A hang a kártya 16 bites DAC-ján szól, a csipogóval keverve.
 
 - A 128K-s menüben a TVC SHIFT + 6 / 7 (= Spectrum CAPS SHIFT + 6 / 7) lép, ENTER választ.
-- A USB Commander (menü [2], vagy LOCK) a 128K-s `.SNA` (131103 / 147487 bájt) és `.Z80` (v2/v3, 128K) snapshotokat is betölti, és magától átvált 128K-ra; a 48K-s snapshotokhoz vissza 48K-ra.
+- A USB Commander (menü [4], vagy LOCK) a 128K-s `.SNA` (131103 / 147487 bájt) és `.Z80` (v2/v3, 128K) snapshotokat is betölti, és magától átvált 128K-ra; a 48K-s snapshotokhoz vissza 48K-ra.
 
 ### 🕹️ Sega SG-1000 (menü [8])
 
@@ -128,7 +128,7 @@ Európai (50 Hz-es) MSX1 a szabad **C-BIOS** 0.29a rendszerrel (BSD jellegű lic
 - **Cartridge:** `.ROM` / `.MX1` a USB Commanderből (LOCK), legfeljebb 512 kB (a PSRAM-ban marad). Sima 8–64 kB-os ROM-ok és a Konami, Konami SCC (SCC hang nélkül), ASCII8, ASCII16 MegaROM-ok; a bankváltó típusát a firmware a ROM kódjából találja ki (mint az openMSX).
 - **Irányítás:** billentyűk felirat szerint, DEL = BS, ALT = GRAPH, **Ö Ü Ó Ő Ú = F1…F5**, `^` = STOP, Í = TAB; a botkormány az MSX 1. joystickja és a kurzorbillentyűk, FIRE / É = A gomb (és SPACE), ACC / Á = B gomb.
 
-### 🎮 Game Boy (menü [3], kísérleti)
+### 🎮 Game Boy (menü [5], kísérleti)
 
 A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
 
@@ -140,9 +140,9 @@ A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölt
 | RETURN | START |
 | SPACE, **Ű** | SELECT |
 | LOCK | ROM választó (Commander) |
-| ALT + ESC | vissza a TVC menübe (a [3] utána ott folytatja) |
+| ALT + ESC | vissza a TVC menübe (a [5] utána ott folytatja) |
 
-### 🇭🇺 Primo A-64 (menü [5])
+### 🇭🇺 Primo A-64 (menü [6])
 
 Microkey Primo A-64/B-64 emuláció (2,5 MHz Z80, 48 kB RAM, 256×192 fekete-fehér kép, hang). A gép ROM-ját jogi okból nem tartalmazza a firmware: a pendrive `/roms/primo.rom` fájlját (16 kB; `primob64.rom` vagy `primoa64.rom` néven is jó) tölti be.
 
@@ -150,7 +150,7 @@ Microkey Primo A-64/B-64 emuláció (2,5 MHz Z80, 48 kB RAM, 256×192 fekete-feh
 - **Források:** [primo.homeserver.hu](http://primo.homeserver.hu/) (PTP formátum), a primotools PTP→WAV átalakítója (szalagjel), MAME `primo.cpp` (hardver).
 - **Billentyűk:** felirat szerint (a magyar ékezetes betűk is), DEL = CLS, ESC = BRK, ALT = UPPER, CTRL = CTR; a botkormány a kurzorbillentyűket adja, a tűz a SPACE-t.
 
-### 🇭🇺 HT-1080Z (menü [6])
+### 🇭🇺 HT-1080Z (menü [7])
 
 A HT-1080Z (TRS-80 Model I / System-80 kompatibilis iskolaszámítógép) emulációja: 1,77 MHz Z80, Level II BASIC, 48 kB RAM, 64×16 szöveg 2×3-as blokkgrafikával. A ROM-okat a pendrive `/roms` mappájából tölti: `ht1080z.rom` (14 kB: 3001+3002+3003+z13 egymás után) és opcionálisan `ht1080z_chr.rom` (2 kB karaktergenerátor; nélküle a Spectrum betűkészlete látszik).
 
@@ -191,6 +191,24 @@ A fordítás kimenetei:
 
 A TVC BASIC-ből az `EXT n` paranccsal jön elő a menü (`n` = a kártya foglalatának sorszáma, jobbról balra 0–3).
 
+A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépni, **ENTER, tűzgomb vagy SPACE** indítja a kijelölt pontot (sárga sáv). Gyorsgombok:
+
+| Gomb | Menüpont |
+|---|---|
+| 1 | Eredeti 256k++ firmware |
+| 2 | ZX Spectrum 48K |
+| 3 | ZX Spectrum 128K |
+| 4 | Spectrum USB Commander |
+| 5 | Game Boy |
+| 6 | Primo A-64 |
+| 7 | HT-1080Z |
+| 8 | Sega SG-1000 |
+| 9 | ColecoVision |
+| M | MSX1 (C-BIOS) |
+| B / ESC | vissza a TVC BASIC-be |
+
+A menü a legutóbb választott ponton nyílik meg újra.
+
 ### Több firmware a kártyán
 
 A `256k-multi-fw.uf2` a flash első 1 MB-jába két firmware-t ír; a meglévő 15 MB-os LittleFS flash drive-ot nem érinti:
@@ -200,7 +218,7 @@ A `256k-multi-fw.uf2` a flash első 1 MB-jába két firmware-t ír; a meglévő 
 | 0 | `0x10000000` | multi-emulátor (bekapcsoláskor ez indul) |
 | 1 | `0x10080000` | eredeti TVC256k++ firmware v0.25 ([dikdom/tvc256kplusplus](https://github.com/dikdom/tvc256kplusplus)) |
 
-A menü **[4] Eredeti 256k++ FW** pontja (megerősítés: `I`) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: **a TVC ki- és bekapcsolásával**. Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
+A menü első, **[1] Eredeti 256k++ firmware** pontja (megerősítés: `I`) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: **a TVC ki- és bekapcsolásával**. Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
 
 ---
 
