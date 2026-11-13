@@ -223,6 +223,36 @@ static uint8_t glyph_row(uint8_t chr, int ra) {
     return (uint8_t)(sinclair_48k_rom[0x3D00 + (chr - 32) * 8 + (ra - 2)] << 1);
 }
 
+// 3x5 font for the 64-column mode (ASCII 0x20-0x7F): 15 bits per character,
+// row 0 in bits 14..12 (left pixel = highest bit)
+static const uint16_t font3x5[96] = {
+    0x0000, 0x2482, 0x5A00, 0x5F7D, 0x3C9E, 0x52A5, 0x2AAB, 0x2400,
+    0x1491, 0x4494, 0x0AA8, 0x05D0, 0x0014, 0x01C0, 0x0002, 0x12A4,
+    0x7B6F, 0x2C97, 0x73E7, 0x72CF, 0x5BC9, 0x79CF, 0x79EF, 0x7292,
+    0x7BEF, 0x7BCF, 0x0410, 0x0414, 0x1511, 0x0E38, 0x4454, 0x72C2,
+    0x7BE7, 0x2BED, 0x6BAE, 0x3923, 0x6B6E, 0x79A7, 0x79A4, 0x396B,
+    0x5BED, 0x7497, 0x126A, 0x5BAD, 0x4927, 0x5FED, 0x6B6D, 0x2B6A,
+    0x6BA4, 0x2B73, 0x6BAD, 0x388E, 0x7492, 0x5B6F, 0x5B6A, 0x5BFD,
+    0x5AAD, 0x5A92, 0x72A7, 0x3493, 0x4889, 0x6496, 0x2A00, 0x0007,
+    0x4400, 0x076B, 0x4D6E, 0x0723, 0x176B, 0x05E3, 0x15D2, 0x075E,
+    0x4D6D, 0x2092, 0x106A, 0x4BB5, 0x6497, 0x0DED, 0x0D6D, 0x056A,
+    0x0D74, 0x0759, 0x0724, 0x068E, 0x2E91, 0x0B6B, 0x0B6A, 0x0B7D,
+    0x0A95, 0x0B5E, 0x0EA7, 0x3593, 0x2492, 0x64D6, 0x0780, 0x7FFF,
+};
+
+// 64-column mode: 4 pixels per character on the 256-pixel overlay. The
+// machine's 5-pixel glyphs squeezed to 4 are unreadable, so characters use
+// the 3x5 font above (doubled in height, rows 1-10 of the 12-line cell, one
+// blank column); the 2x3 block graphics keep their shape.
+static inline uint8_t glyph64(uint8_t chr, int ra) {
+    if (chr & 0x80) return glyph4(glyph_row(chr, ra));
+    chr &= 0x7F;
+    if (chr < 0x20) chr |= 0x40;                // video RAM without bit 6: @ A..Z [ \ ] ^ _
+    if (ra < 1 || ra > 10) return 0;
+    int row = (ra - 1) >> 1;                    // 0..4
+    return (uint8_t)(((font3x5[chr - 0x20] >> ((4 - row) * 3)) & 7) << 1);
+}
+
 static void render(uint8_t *fb) {
     const uint8_t *vram = ht.mem + HT_VRAM;
     for (int row = 0; row < 16; row++) {
@@ -230,8 +260,8 @@ static void render(uint8_t *fb) {
             uint8_t *dst = fb + (FB_TOP + row * 12 + ra) * FB_STRIDE;
             if (!ht.wide) {
                 for (int col = 0; col < 64; col += 2) {
-                    uint8_t a = glyph4(glyph_row(vram[row * 64 + col], ra));
-                    uint8_t b = glyph4(glyph_row(vram[row * 64 + col + 1], ra));
+                    uint8_t a = glyph64(vram[row * 64 + col], ra);
+                    uint8_t b = glyph64(vram[row * 64 + col + 1], ra);
                     uint8_t px = (uint8_t)(a << 4 | b);  // 8 pixels
                     for (int j = 0; j < 4; j++) {
                         uint8_t p0 = (px & (0x80 >> (2 * j))) ? 15 : 0;
