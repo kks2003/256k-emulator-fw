@@ -310,6 +310,7 @@ void msx_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matr
     // Line by line; the VDP holds /INT until its status is read (IM 1)
     int done = 0;
     for (int line = 0; line < MSX_LINES; line++) {
+        if (line < 192) tms9918_line(&msx.vdp, line, fb);
         if (line == 192) tms9918_vblank(&msx.vdp, fb);
         if (tms9918_irq(&msx.vdp) && msx.cpu.iff1) Z80Interrupt(&msx.cpu, 0xFF, &msx);
         msx.frame_cycle_base = done;

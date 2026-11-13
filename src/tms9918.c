@@ -164,7 +164,8 @@ static void render_line(tms9918_t *v, int y, uint8_t *line, bool *fifth_done) {
         int third = crow >> 3;
         uint16_t pg_base = (v->reg[4] & 0x04) << 11, ct_base = (v->reg[3] & 0x80) << 6;
         uint16_t pg_mask = (uint16_t)(((v->reg[4] & 0x03) << 8) | 0xFF);
-        uint16_t ct_mask = (uint16_t)(((v->reg[3] & 0x7F) << 1) | 0x01);
+        // R3 bits 0-6 mask colour table address bits 6-12 (= index bits 3-9)
+        uint16_t ct_mask = (uint16_t)(((v->reg[3] & 0x7F) << 3) | 0x07);
         for (int c = 0; c < 32; c++) {
             uint16_t idx = (uint16_t)((third << 8) | nt[crow * 32 + c]);
             uint8_t p = v->vram[pg_base | ((idx & pg_mask) << 3) | prow];
@@ -186,23 +187,27 @@ static void render_line(tms9918_t *v, int y, uint8_t *line, bool *fifth_done) {
     draw_sprites(v, y, line, fifth_done);
 }
 
+void tms9918_line(tms9918_t *v, int y, uint8_t *fb) {
+    uint8_t backdrop = tms_to_tvc[v->reg[7] & 0x0F];
+    uint8_t bb = (uint8_t)(backdrop << 4 | backdrop);
+    if (y == 0) {
+        v->fifth_done = false;
+        if (fb) memset(fb, bb, 24 * 128);               // top border
+    }
+    uint8_t line[256];
+    render_line(v, y, line, &v->fifth_done);
+    if (!fb) return;
+    uint8_t *dst = fb + (24 + y) * 128;
+    for (int x = 0; x < 256; x += 2) {
+        uint8_t a = line[x] ? tms_to_tvc[line[x]] : backdrop;
+        uint8_t b = line[x + 1] ? tms_to_tvc[line[x + 1]] : backdrop;
+        *dst++ = (uint8_t)(a << 4 | b);
+    }
+}
+
 void tms9918_vblank(tms9918_t *v, uint8_t *fb) {
     uint8_t backdrop = tms_to_tvc[v->reg[7] & 0x0F];
     uint8_t bb = (uint8_t)(backdrop << 4 | backdrop);
-    if (fb) {
-        uint8_t line[256];
-        bool fifth_done = false;
-        memset(fb, bb, 24 * 128);
-        for (int y = 0; y < 192; y++) {
-            render_line(v, y, line, &fifth_done);
-            uint8_t *dst = fb + (24 + y) * 128;
-            for (int x = 0; x < 256; x += 2) {
-                uint8_t a = line[x] ? tms_to_tvc[line[x]] : backdrop;
-                uint8_t b = line[x + 1] ? tms_to_tvc[line[x + 1]] : backdrop;
-                *dst++ = (uint8_t)(a << 4 | b);
-            }
-        }
-        memset(fb + 216 * 128, bb, 24 * 128);
-    }
+    if (fb) memset(fb + 216 * 128, bb, 24 * 128);       // bottom border
     v->status |= 0x80;                                  // frame flag
 }
