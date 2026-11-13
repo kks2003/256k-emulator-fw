@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.15.1`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.16.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -108,6 +108,7 @@ A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×
 A 128K-s Spectrum: 128 kB RAM (8 lapozható bank, 0x7FFD port), a két 128K ROM (az Amstrad engedélyével terjeszthető, a Fuse emulátor ROM-jai, MAME CRC-vel ellenőrizve) és az **AY-3-8912 hangchip** (3 hangcsatorna, zaj, burkológörbe; a regiszterírások a képkockán belüli pontos idejükön hatnak). A hang a kártya 16 bites DAC-ján szól, a csipogóval keverve.
 
 - A 128K-s menüben a TVC SHIFT + 6 / 7 (= Spectrum CAPS SHIFT + 6 / 7) lép, ENTER választ.
+- **Kazetta:** a USB Commander a `.TAP` és `.TZX` szalagképeket is betölti. A firmware újraindítja a gépet, és magától beírja a `LOAD ""`-t (48K), illetve a 128K menüjében a „Tape Loader”-t választja. A szalagjelet valódi impulzusokként adja az EAR bemenetre, ezért a gyorstöltős és egyedi betöltők is működnek (TZX: 10, 11, 12, 13, 14, 20, 24/25 blokkok; a 15, 18, 19 blokkokat átugorja). A szalag csak akkor halad, amikor egy betöltő olvassa (kb. 2 mp tétlenség után megáll, pl. többrészes játékoknál), és betöltés közben 8× gyorsan fut.
 - A USB Commander (menü [4], vagy LOCK) a 128K-s `.SNA` (131103 / 147487 bájt) és `.Z80` (v2/v3, 128K) snapshotokat is betölti, és magától átvált 128K-ra; a 48K-s snapshotokhoz vissza 48K-ra.
 
 ### 🕹️ Sega SG-1000 (menü [8])

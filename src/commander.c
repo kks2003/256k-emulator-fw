@@ -52,7 +52,7 @@ typedef struct {
 } commander_mode_info_t;
 
 static const commander_mode_info_t mode_info[COMMANDER_MODE_COUNT] = {
-    [COMMANDER_MODE_SPECTRUM] = { "ZX SPECTRUM",  ".SNA .Z80" },
+    [COMMANDER_MODE_SPECTRUM] = { "ZX SPECTRUM",  ".SNA .Z80 .TAP .TZX" },
     [COMMANDER_MODE_GAMEBOY]  = { "GAME BOY",     ".GB .GBC" },
     [COMMANDER_MODE_PRIMO]    = { "PRIMO",        ".PTP .PRI .PP" },
     [COMMANDER_MODE_HT1080Z]  = { "HT-1080Z",     ".CAS .CMD" },
@@ -456,6 +456,21 @@ static void load_selected_file(spectrum_t *spec) {
         const char *err = (mode == COMMANDER_MODE_SG1000) ? sg1000_load_cart(file, size)
                         : (mode == COMMANDER_MODE_COLECO) ? coleco_load_cart(file, size)
                                                           : msx_load_cart(file, size);
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
+        return;
+    }
+
+    // Spectrum tape (.TAP / .TZX): stays in PSRAM, loads with LOAD ""
+    if (has_extension(file_names[selected_idx], ".tap") || has_extension(file_names[selected_idx], ".tzx")) {
+        size_t size = 0;
+        if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+        const char *err = spectrum_insert_tape(spec, emu_psram(EMU_PSRAM_TAPE), size,
+                                               has_extension(file_names[selected_idx], ".tzx"));
         if (err) {
             set_status("%s", err);
             return;

@@ -4,6 +4,7 @@
 #include "spectrum_rom.h"
 #include "spectrum128_rom.h"
 #include "commander.h"
+#include "spectrum_tape.h"
 #include <string.h>
 
 uint8_t spec_in_byte(spectrum_t *spec, uint16_t port) {
@@ -73,6 +74,11 @@ static void spec128_map(spectrum_t *spec) {
 
 static uint8_t spec_bus_in(z80_bus_t *bus, uint16_t port) {
     spectrum_t *spec = (spectrum_t *)bus;
+    if (!(port & 1)) {                                  // EAR: tape signal
+        spec->ear_reads++;
+        spec->ear_in = spec->tape_playing
+                     ? zxtape_level_at(spec->tape_time + (uint32_t)bus->in_cycles) : 0;
+    }
     if (spec->model == SPECTRUM_128K && (port & 0xC002) == 0xC000) {
         return ay_read(&spec->ay);
     }
@@ -145,9 +151,42 @@ void spectrum_reset(spectrum_t *spec) {
     }
 }
 
+// Tape speed-up: frames run per TVC frame while the tape plays
+#define TAPE_TURBO_FRAMES 8
+
+// A loader polls the EAR bit about a thousand times per frame (the keyboard
+// scan only a few times): then the tape plays; it stops after a few frames
+// without loading (e.g. while the program prints or between game levels).
+#define TAPE_POLLS_PER_FRAME 200
+#define TAPE_STOP_FRAMES     100   // 2 s: the ROM waits ~1 s after the first edge
+
+static void tape_frame_done(spectrum_t *spec) {
+    static int idle;
+    if (spec->tape_playing) spec->tape_time += (uint32_t)spec->cycles_per_frame;
+    if (spec->ear_reads > TAPE_POLLS_PER_FRAME) idle = 0;
+    else if (idle < TAPE_STOP_FRAMES) idle++;
+    spec->tape_playing = zxtape_loaded() && !zxtape_finished() && idle < TAPE_STOP_FRAMES;
+    spec->ear_reads = 0;
+}
+
 void spectrum_step_frame(spectrum_t *spec) {
+    if (spec->tape_playing) {
+        // fast loading: extra frames without picture and sound
+        uint32_t *audio = spec->audio_render_buf;
+        spec->audio_render_buf = NULL;
+        for (int i = 1; i < TAPE_TURBO_FRAMES && spec->tape_playing; i++) {
+            Z80Emulate(&spec->state, spec->cycles_per_frame, spec);
+            Z80Interrupt(&spec->state, 0xFF, spec);
+            if (spec->model == SPECTRUM_128K) ay_end_frame(&spec->ay, NULL);
+            spec->last_beeper_cycle = 0;
+            tape_frame_done(spec);
+        }
+        spec->audio_render_buf = audio;
+    }
+
     // Emulate 1 full frame (48K: 69,888 T-states @ 3.5 MHz, 128K: 70,908)
     Z80Emulate(&spec->state, spec->cycles_per_frame, spec);
+    tape_frame_done(spec);
 
     // 50 Hz Vertical Retrace Maskable Interrupt (IM1 vector 0xFF)
     Z80Interrupt(&spec->state, 0xFF, spec);
@@ -194,6 +233,46 @@ static inline void spec_press_key(spectrum_t *spec, int row, int bit) {
     spec->kbd_rows[row] &= ~(1 << bit);
 }
 
+// Auto-typing after a tape is inserted: key steps (row << 4 | bit, up to
+// two keys each, 0xFF = none), each held 4 frames and released 4 frames
+static const uint8_t *autotype_steps;
+static int autotype_len, autotype_pos = -1, autotype_wait;
+
+static void autotype_keys(spectrum_t *spec) {
+    if (autotype_pos < 0) return;
+    if (autotype_wait > 0) { autotype_wait--; return; }
+    int step = autotype_pos / 8;
+    if (step >= autotype_len) { autotype_pos = -1; return; }
+    if ((autotype_pos & 7) < 4) {
+        for (int k = 0; k < 2; k++) {
+            uint8_t c = autotype_steps[step * 2 + k];
+            if (c != 0xFF) spec_press_key(spec, c >> 4, c & 7);
+        }
+    }
+    autotype_pos++;
+}
+
+const char *spectrum_insert_tape(spectrum_t *spec, const uint8_t *data, size_t size, bool tzx) {
+    const char *err = zxtape_insert(data, size, tzx);
+    if (err) return err;
+    spectrum_init_model(spec, spec->framebuffer, spec->model);
+    // 48K: LOAD "" ENTER (J, SYMBOL SHIFT + P twice, ENTER); 128K: the menu's
+    // first item, Tape Loader: ENTER
+    static const uint8_t load48[] = { 0x63, 0xFF, 0x71, 0x50, 0x71, 0x50, 0x60, 0xFF };
+    static const uint8_t load128[] = { 0x60, 0xFF };
+    if (spec->model == SPECTRUM_128K) {
+        autotype_steps = load128;
+        autotype_len = 1;
+        autotype_wait = 100;
+    } else {
+        autotype_steps = load48;
+        autotype_len = 4;
+        autotype_wait = 150;
+    }
+    autotype_pos = 0;
+    return NULL;
+}
+
 void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
     memcpy(spec->tvc_rows, matrix, 10);
 
@@ -216,6 +295,8 @@ void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix) {
     } else {
         spec->lock_key_latched = false;
     }
+
+    autotype_keys(spec);
 
     // Modifiers
     // TVC SHIFT: Row 6, Bit 3 -> Spectrum CAPS SHIFT

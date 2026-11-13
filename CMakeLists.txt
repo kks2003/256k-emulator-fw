@@ -41,6 +41,7 @@ add_executable(256k-emulator-fw
     src/spectrum/z80bus.c
     src/spectrum/spectrum_ula.c
     src/spectrum/spectrum.c
+    src/spectrum/spectrum_tape.c
     src/usb_host.c
     src/commander.c
     src/fw_select.c
@@ -67,7 +68,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.15.1")
+pico_set_program_version(256k-emulator-fw "0.16.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 

@@ -62,6 +62,11 @@ typedef struct spectrum_s {
     bool flash_state;
     bool lock_key_latched;
 
+    // Tape (spectrum_tape.h): plays while a loader polls the EAR bit
+    uint32_t tape_time;         // tape time (T-states) at the start of this frame
+    bool tape_playing;          // this frame
+    uint32_t ear_reads;         // port 0xFE reads in this frame
+
     // Output framebuffer pointer (TVC overlay format: 256x240, 128 bytes/line)
     uint8_t *framebuffer;
 } spectrum_t;
@@ -76,6 +81,10 @@ void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val, int cycles);
 
 // Update keyboard state from TVC matrix (10 rows)
 void spectrum_update_tvc_keyboard(spectrum_t *spec, const uint8_t *matrix);
+
+// Insert a .TAP / .TZX tape: resets the machine and types LOAD "" (48K) or
+// chooses Tape Loader (128K). data must stay valid (PSRAM).
+const char *spectrum_insert_tape(spectrum_t *spec, const uint8_t *data, size_t size, bool tzx);
 
 // Load snapshots
 bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size); // 48K only
