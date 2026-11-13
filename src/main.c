@@ -19,6 +19,7 @@
 #include "gameboy.h"
 #include "primo/primo.h"
 #include "ht1080z/ht1080z.h"
+#include "sg1000/sg1000.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -111,7 +112,7 @@ static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
 static volatile uint8_t fw_slots_valid = 0;
 
 // Which emulator runs while emu_running (Core 0 only)
-typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z } emu_kind_t;
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000 } emu_kind_t;
 static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
@@ -424,6 +425,14 @@ static void process_emu_command(void) {
             emu_running = true;
             break;
         }
+        case 9: // Sega SG-1000 (cartridge from the pendrive)
+            emu_kind = EMU_KIND_SG1000;
+            commander_close();
+            if (sg1000_start(tvc_overlay_fb[0], tvc_overlay_fb[1]) != NULL) {
+                commander_open_mode(COMMANDER_MODE_SG1000);
+            }
+            emu_running = true;
+            break;
         case 8: // ZX Spectrum 128K (ROMs and AY sound built in)
             emu_kind = EMU_KIND_SPECTRUM;
             restart_spectrum_model(SPECTRUM_128K);
@@ -667,7 +676,8 @@ int main(void) {
                 commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
                 if (commander_is_active()) {
                     commander_render(tvc_overlay_fb[fb_render_idx]);
-                } else if (emu_kind == EMU_KIND_PRIMO || emu_kind == EMU_KIND_HT1080Z) {
+                } else if (emu_kind == EMU_KIND_PRIMO || emu_kind == EMU_KIND_HT1080Z ||
+                           emu_kind == EMU_KIND_SG1000) {
                     // Commander closed: clear its leftovers in the border
                     memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
                     memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
@@ -676,6 +686,10 @@ int main(void) {
                 primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                     audio_buffers[audio_render_buf_idx],
                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_SG1000) {
+                sg1000_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                     audio_buffers[audio_render_buf_idx],
+                                     (const uint8_t *)tvc_kbd_matrix);
             } else if (emu_kind == EMU_KIND_HT1080Z) {
                 ht1080z_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                       audio_buffers[audio_render_buf_idx],

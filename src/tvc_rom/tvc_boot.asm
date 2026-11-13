@@ -282,6 +282,9 @@ show_menu:
 	cp '7'
 	jp z, start_spectrum128
 
+	cp '8'
+	jp z, start_sg1000
+
 	cp $1B                     ; ESC
 	jr z, .exit_menu
 
@@ -405,6 +408,10 @@ start_ht1080z:
 
 start_spectrum128:
 	ld a, 8                    ; ZX Spectrum 128K (AY hanggal)
+	jr launch_emu
+
+start_sg1000:
+	ld a, 9                    ; Sega SG-1000 (cartridge a pendrive-rol)
 	jr launch_emu
 
 launch_emu:
@@ -545,7 +552,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.7.0\r\n"
+	db " TVC256k MULTI-EMU v0.8.0\r\n"
 	db " ========================\r\n\r\n"
 	db " [1] ZX Spectrum 48K\r\n"
 	db " [2] Spectrum USB Commander\r\n"
@@ -554,8 +561,9 @@ msg_menu:
 	db " [5] Primo A-64\r\n"
 	db " [6] HT-1080Z\r\n"
 	db " [7] ZX Spectrum 128K\r\n"
+	db " [8] Sega SG-1000\r\n"
 	db " [ESC] Vissza a BASIC-be\r\n\r\n"
-	db " Valassz (1-7): ", 0
+	db " Valassz (1-8): ", 0
 
 msg_confirm_orig:
 	db "\r\n\r\n Eredeti TVC256k++ firmware\r\n"

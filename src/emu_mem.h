@@ -15,7 +15,8 @@
 #define EMU_MACHINE_RAM_SIZE 0x20000u
 uint8_t *emu_machine_ram(void);
 
-enum { EMU_OWNER_NONE = 0, EMU_OWNER_SPECTRUM, EMU_OWNER_GAMEBOY, EMU_OWNER_PRIMO, EMU_OWNER_HT1080Z };
+enum { EMU_OWNER_NONE = 0, EMU_OWNER_SPECTRUM, EMU_OWNER_GAMEBOY, EMU_OWNER_PRIMO, EMU_OWNER_HT1080Z,
+       EMU_OWNER_SG1000, EMU_OWNER_COLECO, EMU_OWNER_MSX };
 void emu_machine_ram_claim(int owner);
 int emu_machine_ram_owner(void);
 
