@@ -61,7 +61,7 @@ static void audio_pop_tvc_frame(uint32_t *out) {
 }
 
 // PSRAM layout (emu_mem.h)
-#define GB_ROM_MAX_SIZE    EMU_PSRAM_GB_ROM_MAX  // 6 MB (largest DMG carts are 4 MB)
+#define GB_ROM_MAX_SIZE    EMU_PSRAM_GB_ROM_MAX  // 5 MB (largest DMG carts are 4 MB)
 #define GB_CART_RAM_MAX    EMU_PSRAM_GB_CART_MAX
 
 // Screen placement in the 256x240 overlay (4 bpp, 2 pixels per byte)

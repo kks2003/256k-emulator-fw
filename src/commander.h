@@ -26,7 +26,8 @@ void commander_toggle(void);
 #define COMMANDER_MODE_SMS      7 // .SMS cartridges (kept in PSRAM)
 #define COMMANDER_MODE_GG       8 // .GG cartridges (kept in PSRAM)
 #define COMMANDER_MODE_JUPACE   9 // Jupiter Ace .TAP tapes (into PSRAM)
-#define COMMANDER_MODE_COUNT    10
+#define COMMANDER_MODE_CPC      10 // Amstrad CPC .DSK disks / .SNA snapshots
+#define COMMANDER_MODE_COUNT    11
 void commander_open_mode(int mode);
 int commander_mode(void);
 

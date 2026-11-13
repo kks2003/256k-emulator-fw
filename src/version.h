@@ -4,12 +4,12 @@
 #define EMU_FW_VERSION_MAJOR 0
 #define EMU_FW_VERSION_MINOR 10
 #define EMU_FW_VERSION_PATCH 0
-#define EMU_FW_VERSION_STR "v0.14.0"
+#define EMU_FW_VERSION_STR "v0.15.0"
 #define EMU_FW_NAME "TVC256k++ Multi-Emulator"
 
 #define FW_VERSION_MAJOR 0
 #define FW_VERSION_MINOR 10
 #define FW_VERSION_PATCH 0
-#define FW_VERSION_STRING "0.14.0"
+#define FW_VERSION_STRING "0.15.0"
 
 #endif // VERSION_H

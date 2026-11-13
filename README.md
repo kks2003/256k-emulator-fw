@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.14.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.15.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -144,6 +144,14 @@ Jupiter Ace (Jupiter Cantab, 1982): Z80 3,25 MHz, Forth a ROM-ban, 32×24 karakt
 - **Programok:** `.TAP` szalag a USB Commanderből (LOCK), utána az Ace-en `LOAD név` (szótár) vagy `0 0 BLOAD név` (bájtok). A szalag csak akkor halad, amikor az Ace olvassa, és gyorsítva (8×) töltődik.
 - **Billentyűk:** felirat szerint (Spectrum-szerű kiosztás), SHIFT = SHIFT, ALT = SYMBOL SHIFT, DEL = DELETE, botkormány = kurzor (SHIFT + 5/6/7/8), FIRE / É = SPACE. A Forth szavak nagybetűsek: CAPS LOCK = SHIFT + 2.
 
+### 💾 Amstrad CPC 6128 (menü [A])
+
+Amstrad CPC 6128: Z80 4 MHz, 128 kB RAM, Gate Array (mode 0/1/2, 27 szín), CRTC 6845, 8255 PPI, AY-3-8912 hang, µPD765 lemezvezérlő `.DSK` lemezképekkel (szabványos és „EXTENDED” formátum). A hardver a CPCWiki leírásai alapján.
+- **ROM-ok a pendrive-on:** `/roms/cpc6128.rom` (32 kB: OS + BASIC 1.1) és `/roms/amsdos.rom` (16 kB) – ugyanazok a fájlok, mint a MAME-ben / Caprice32-ben (az Amstrad engedélyezte a terjesztésüket emulátorokhoz).
+- **Programok** a USB Commanderből (LOCK): `.DSK` – az A: meghajtóba kerül, a gép újraindul, és magától beírja a `RUN"név` parancsot (a lemez első BASIC / bináris programja; ha nincs ilyen, `CAT`); `.SNA` pillanatkép – azonnal indul. A lemezre írás csak a memóriában marad (nem menti a pendrive-ra).
+- **Kép:** a 320 / 640 pont széles CPC képet a firmware a 256 pontos overlay-re kicsinyíti (a mode 0 és mode 1 játékok jól néznek ki, a 80 oszlopos mode 2 szöveg nehezen olvasható); a 27 színt a TVC 16 színéből a legközelebbivel mutatja.
+- **Billentyűk:** felirat szerint; ALT = COPY, Ü = TAB, Ö = CAPS LOCK, Ó = CLR; botkormány = CPC joystick 1 és a kurzorbillentyűk, FIRE / É = tűz 1, ACC / Á = tűz 2; külső botkormány = joystick 2.
+
 ### 🎮 Game Boy (menü [5], kísérleti)
 
 A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
@@ -224,6 +232,7 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | S | Sega Master System |
 | G | Sega Game Gear |
 | J | Jupiter Ace |
+| A | Amstrad CPC 6128 |
 | B / ESC | vissza a TVC BASIC-be |
 
 A menü a legutóbb választott ponton nyílik meg újra. Az eredeti firmware-re váltás kérdésére `I` vagy RETURN = igen.

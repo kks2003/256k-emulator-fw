@@ -11,6 +11,7 @@
 #include "msx/msx.h"
 #include "sms/sms.h"
 #include "jupace/jupace.h"
+#include "cpc/cpc.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -61,6 +62,7 @@ static const commander_mode_info_t mode_info[COMMANDER_MODE_COUNT] = {
     [COMMANDER_MODE_SMS]      = { "MASTER SYSTEM", ".SMS" },
     [COMMANDER_MODE_GG]       = { "GAME GEAR",    ".GG" },
     [COMMANDER_MODE_JUPACE]   = { "JUPITER ACE",  ".TAP" },
+    [COMMANDER_MODE_CPC]      = { "AMSTRAD CPC",  ".DSK .SNA" },
 };
 
 static bool is_listed_file(const char *name) {
@@ -401,6 +403,25 @@ static void load_selected_file(spectrum_t *spec) {
     }
     if (mode == COMMANDER_MODE_PRIMO || mode == COMMANDER_MODE_HT1080Z) {
         load_tape_or_program(full_path, file_names[selected_idx]);
+        return;
+    }
+    if (mode == COMMANDER_MODE_CPC) {
+        size_t size = 0;
+        const char *err;
+        if (has_extension(file_names[selected_idx], ".dsk")) {
+            // the disk image stays in PSRAM (tape area: the CPC has no tape here)
+            if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+            err = cpc_insert_disk(emu_psram(EMU_PSRAM_TAPE), size);
+        } else {
+            if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_FILE), EMU_PSRAM_FILE_MAX, &size)) return;
+            err = cpc_load_sna(emu_psram(EMU_PSRAM_FILE), size);
+        }
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
         return;
     }
     if (mode == COMMANDER_MODE_JUPACE) {

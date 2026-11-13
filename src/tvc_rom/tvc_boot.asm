@@ -60,7 +60,7 @@ PAPER_VAR                   equ $0B4E
 BORDER_VAR                  equ $0B4F
 
 ; Menu kinezet
-MENU_ITEMS                  equ 14
+MENU_ITEMS                  equ 15
 MENU_ENTRY                  equ 5      ; gyorsgomb + kezelo + szoveg
 MENU_ROW0                   equ 4
 MENU_COL                    equ 2
@@ -678,6 +678,10 @@ start_jupace:
 	ld a, 14                   ; Jupiter Ace (ROM a pendrive-rol)
 	jr launch_emu
 
+start_cpc:
+	ld a, 15                   ; Amstrad CPC 6128 (ROM-ok a pendrive-rol)
+	jr launch_emu
+
 start_gg:
 	ld a, 13                   ; Sega Game Gear (cartridge a pendrive-rol)
 	jr launch_emu
@@ -828,11 +832,11 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.14.0     USB / pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.15.0     USB / pendrive", 0
 	db 2, 3, INK_TITLE, "==============================", 0
 	db 2, 19, INK_TITLE, "==============================", 0
 	db 2, 20, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
-	db 2, 21, INK_TEXT, "Gomb: 1-9,M,S,G,J  ESC: BASIC", 0
+	db 2, 21, INK_TEXT, "Gomb: 1-9,M,S,G,J,A ESC: BASIC", 0
 	db 0
 
 ; Menupontok: gyorsgomb, kezelo, szoveg (24 karakterre kitoltve)
@@ -876,6 +880,9 @@ menu_table:
 	db 'J'
 	dw start_jupace
 	dw txt_jupace
+	db 'A'
+	dw start_cpc
+	dw txt_cpc
 	db 'B'
 	dw menu_exit
 	dw txt_basic
@@ -893,6 +900,7 @@ txt_msx:       db "MSX1 (C-BIOS)           ", 0
 txt_sms:       db "Sega Master System      ", 0
 txt_gg:        db "Sega Game Gear          ", 0
 txt_jupace:    db "Jupiter Ace             ", 0
+txt_cpc:       db "Amstrad CPC 6128        ", 0
 txt_basic:     db "Vissza a TVC BASIC-be   ", 0
 
 msg_confirm_orig:
