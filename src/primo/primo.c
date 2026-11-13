@@ -381,13 +381,13 @@ const char *primo_insert_tape(const uint8_t *ptp, size_t size) {
         // blocks: 0x55 / 0xAA + length
         uint32_t b = pos + 3;
         while (b + 3 <= pos + fsize) {
-            if (ptp[b] != 0x55 && ptp[b] != 0xAA) return "Hibas .PTP blokk";
+            if (ptp[b] != 0x55 && ptp[b] != 0xAA) return "Hibás .PTP blokk";
             b += 3 + (ptp[b + 1] | (ptp[b + 2] << 8));
         }
         pos += fsize;
         files++;
     }
-    if (files == 0) return "Hibas .PTP fajl";
+    if (files == 0) return "Hibás .PTP fájl";
 
     memset(&tape, 0, sizeof(tape));
     tape.data = ptp;
@@ -412,7 +412,7 @@ const char *primo_pri_to_ptp(const uint8_t *pri, size_t size, const char *name,
                              uint8_t *out, size_t out_max, size_t *out_size) {
     size_t o = 0, i = 0;
     uint8_t blknum = 1, last_type = 0xD1;
-#define PUT(x) do { if (o >= out_max) return "Tul nagy .PRI fajl"; out[o++] = (uint8_t)(x); } while (0)
+#define PUT(x) do { if (o >= out_max) return "Túl nagy .PRI fájl"; out[o++] = (uint8_t)(x); } while (0)
 
     PUT(0xFF); PUT(0); PUT(0);                       // file header, size patched later
     size_t nlen = strlen(name);
@@ -429,14 +429,14 @@ const char *primo_pri_to_ptp(const uint8_t *pri, size_t size, const char *name,
     PUT(crc & 0xFF);
 
     for (;;) {
-        if (i >= size) return "Hibas .PRI (nincs vege)";
+        if (i >= size) return "Hibás .PRI (nincs vége)";
         uint8_t type = pri[i++];
         if (type == 0xD1 || type == 0xD5 || type == 0xD7 || type == 0xD9) {
-            if (i + 4 > size) return "Hibas .PRI rekord";
+            if (i + 4 > size) return "Hibás .PRI rekord";
             uint16_t addr = pri[i] | (pri[i + 1] << 8);
             uint32_t count = pri[i + 2] | (pri[i + 3] << 8);
             i += 4;
-            if (i + count > size) return "Hibas .PRI rekord";
+            if (i + count > size) return "Hibás .PRI rekord";
             last_type = type;
             while (count > 0) {
                 uint32_t n = count > 256 ? 256 : count;
@@ -451,7 +451,7 @@ const char *primo_pri_to_ptp(const uint8_t *pri, size_t size, const char *name,
                 count -= n;
             }
         } else if (type == 0xC3) {                   // machine code end + start address
-            if (i + 2 > size) return "Hibas .PRI vege";
+            if (i + 2 > size) return "Hibás .PRI vége";
             uint16_t start = pri[i] | (pri[i + 1] << 8);
             uint8_t bn = bcd(blknum);
             PUT(0xAA); PUT(5); PUT(0);
@@ -468,7 +468,7 @@ const char *primo_pri_to_ptp(const uint8_t *pri, size_t size, const char *name,
             return "Ismeretlen .PRI rekord";
         }
     }
-    if (o > 0xFFFF) return "Tul nagy .PRI fajl";
+    if (o > 0xFFFF) return "Túl nagy .PRI fájl";
     out[1] = o & 0xFF;
     out[2] = (uint8_t)(o >> 8);
     *out_size = o;
@@ -478,10 +478,10 @@ const char *primo_pri_to_ptp(const uint8_t *pri, size_t size, const char *name,
 
 const char *primo_quickload(const uint8_t *pp, size_t size) {
     if (!ready) return "A Primo nem fut";
-    if (size < 5) return "Hibas .PP fajl";
+    if (size < 5) return "Hibás .PP fájl";
     // As MAME's setup_pp(): data goes to the start address, PC = start address
     uint16_t start = pp[2] | (pp[3] << 8);
-    if (start < 0x4000 || start + (size - 4) > 0x10000) return "Hibas .PP cim";
+    if (start < 0x4000 || start + (size - 4) > 0x10000) return "Hibás .PP cím";
     memcpy(pr.mem + start, pp + 4, size - 4);
     pr.cpu.pc = start;
     return NULL;

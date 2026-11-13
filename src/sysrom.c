@@ -4,7 +4,7 @@
 #include <stdio.h>
 
 const char *sysrom_load(const char *const *names, uint8_t *dst, size_t size) {
-    static char err[32];
+    static char err[48];
     if (!usb_is_drive_mounted()) return "Nincs pendrive (ROM kell)";
 
     for (const char *const *n = names; *n; n++) {
@@ -17,11 +17,11 @@ const char *sysrom_load(const char *const *names, uint8_t *dst, size_t size) {
         FRESULT res = (f_size(&fil) >= size) ? f_read(&fil, dst, (UINT)size, &got) : FR_INVALID_OBJECT;
         f_close(&fil);
         if (res != FR_OK || got != size) {
-            snprintf(err, sizeof(err), "Hibas ROM: %.16s", *n);
+            snprintf(err, sizeof(err), "Hibás ROM: %.16s", *n);
             return err;
         }
         return NULL;
     }
-    snprintf(err, sizeof(err), "Hianyzik: /roms/%.13s", names[0]);
+    snprintf(err, sizeof(err), "Hiányzik: /roms/%.13s", names[0]);
     return err;
 }

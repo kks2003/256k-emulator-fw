@@ -76,6 +76,26 @@ KEY_ENTER                   equ $0D
 KEY_FIRE                    equ $06    ; botkormany tuz (ep128web-ben merve; 2. botkormany: $E6)
 KEY_ESC                     equ $1B
 
+; TVC ekezetes betuk (karakterkeszlet 80H..88H nagy, 90H..98H kis betuk)
+A_ equ $80
+E_ equ $81
+I_ equ $82
+O_ equ $83
+OE_ equ $84
+OEE_ equ $85
+U_ equ $86
+UE_ equ $87
+UU_ equ $88
+a_ equ $90
+e_ equ $91
+i_ equ $92
+o_ equ $93
+oe_ equ $94
+oee_ equ $95
+u_ equ $96
+ue_ equ $97
+uu_ equ $98
+
 ; ------------------------------------------------------------------------------
 ; TVC KARTYA INICIALIZALAS (COLD BOOT KOR FUT LE)
 ; ------------------------------------------------------------------------------
@@ -555,6 +575,8 @@ boot_original_fw:
 	rst $30
 	db $91
 	ld a, c
+	cp KEY_ENTER               ; RETURN = igen
+	jr z, .confirmed
 	and $DF                    ; kisbetu -> nagybetu
 	cp 'I'
 	jr z, .confirmed
@@ -793,11 +815,11 @@ menu_palette:
 
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
-	db 2, 2, INK_TITLE, "TVC256k++  MULTI-EMULATOR", 0
-	db 2, 3, INK_TEXT,  "v0.11.1     USB / pendrive", 0
+	db 2, 2, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
+	db 2, 3, INK_TEXT,  "v0.12.0     USB / pendrive", 0
 	db 2, 4, INK_TITLE, "==============================", 0
 	db 2, 18, INK_TITLE, "==============================", 0
-	db 2, 19, INK_TEXT, "FEL/LE: lep  ENTER/TUZ: indit", 0
+	db 2, 19, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
 	db 2, 20, INK_TEXT, "Gyorsgomb: 1-9, M   ESC: BASIC", 0
 	db 0
 
@@ -850,19 +872,20 @@ txt_msx:       db "MSX1 (C-BIOS)           ", 0
 txt_basic:     db "Vissza a TVC BASIC-be   ", 0
 
 msg_confirm_orig:
-	db "Eredeti 256k++ FW kikapcso-\r\n"
-	db "lasig. Biztos? (I/N)", 0
+	db "Az eredeti 256k++ firmware a\r\n"
+	db "kikapcsol", a_, "sig. Indul? (I/N)", 0
 
 msg_no_orig:
-	db "Nincs eredeti FW a flash-en!\r\n"
-	db "256k-multi-fw.uf2 kell (gomb)", 0
+	db "Az eredeti firmware hi", a_, "nyzik!\r\n"
+	db "T", oe_, "ltsd fel: 256k-multi-fw.uf2\r\n"
+	db "(nyomj meg egy gombot)", 0
 
 msg_switching:
-	db "Atvaltas, a TVC ujraindul...  \r\n"
+	db A_, "tv", a_, "lt", a_, "s, a TVC ", u_, "jraindul...   \r\n"
 	db "                              ", 0
 
 msg_exit:
-	db "\r\n  Visszateres a BASIC-be...\r\n\r\n", 0
+	db "\r\n  Visszat", e_, "r", e_, "s a BASIC-be...\r\n\r\n", 0
 
 	; A ROM 8 KB-os ($C000-$DFFF), kipotoljuk a hatralevo reszt $FF-fel
 	ds ($C000 + $2000 - $), $FF

@@ -148,7 +148,7 @@ bool gameboy_has_rom(void) {
 
 const char *gameboy_resume(void) {
     if (gameboy_has_rom()) return NULL;
-    if (last_rom_size == 0) return "Nincs betoltott GB ROM";
+    if (last_rom_size == 0) return "Nincs betöltött GB ROM";
     return gameboy_start(last_rom_size);
 }
 
@@ -157,22 +157,22 @@ const char *gameboy_start(size_t rom_size) {
     emu_machine_ram_claim(EMU_OWNER_GAMEBOY);
     last_rom_size = 0;
     rom_loaded = false;
-    if (!psram_ok) return "Nincs PSRAM a kartyan";
-    if (rom_size < 0x150) return "Hibas GB ROM (rovid)";
+    if (!psram_ok) return "Nincs PSRAM a kártyán";
+    if (rom_size < 0x150) return "Hibás GB ROM (rövid)";
 
     cart_ram_size = 0;
     enum gb_init_error_e err = gb_init(&gb, gb_rom_read, gb_cart_ram_read,
                                        gb_cart_ram_write, gb_error, NULL);
     switch (err) {
         case GB_INIT_NO_ERROR: break;
-        case GB_INIT_CARTRIDGE_UNSUPPORTED: return "Nem tamogatott cartridge";
-        case GB_INIT_INVALID_CHECKSUM: return "Hibas GB ROM (checksum)";
-        default: return "GB inditasi hiba";
+        case GB_INIT_CARTRIDGE_UNSUPPORTED: return "Nem támogatott cartridge";
+        case GB_INIT_INVALID_CHECKSUM: return "Hibás GB ROM (checksum)";
+        default: return "GB indítási hiba";
     }
 
     size_t save_size = 0;
     if (gb_get_save_size_s(&gb, &save_size) != 0 || save_size > GB_CART_RAM_MAX) {
-        return "Tul nagy cartridge RAM";
+        return "Túl nagy cartridge RAM";
     }
     cart_ram_size = save_size;
     memset(cart_ram, 0xFF, cart_ram_size);

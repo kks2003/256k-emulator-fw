@@ -133,7 +133,11 @@
 /  ff_memfree() exemplified in ffsystem.c, need to be added to the project. */
 
 
+#ifdef EMU_FF_UTF8
+#define FF_LFN_UNICODE	2	/* multi-emulator: UTF-8 file names (Commander shows accents) */
+#else
 #define FF_LFN_UNICODE	0
+#endif
 /* This option switches the character encoding on the API when LFN is enabled.
 /
 /   0: ANSI/OEM in current CP (TCHAR = char)

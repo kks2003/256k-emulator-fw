@@ -358,7 +358,7 @@ static void spec_set_model(spectrum_t *spec, spectrum_model_t model) {
 }
 
 const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *d, size_t size) {
-    if (size < 30) return "Hibas .Z80 (tul rovid)";
+    if (size < 30) return "Hibás .Z80 (túl rövid)";
 
     uint16_t pc = z80_word(d, 6);
     uint8_t flags1 = (d[12] == 0xFF) ? 1 : d[12];
@@ -369,10 +369,10 @@ const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *d, size_t size) {
 
     if (!v1) {
         // Version 2 / 3: extended header
-        if (size < 32) return "Hibas .Z80 fejlec";
+        if (size < 32) return "Hibás .Z80 fejléc";
         ext_len = z80_word(d, 30);
-        if (ext_len != 23 && ext_len != 54 && ext_len != 55) return "Ismeretlen .Z80 verzio";
-        if (size < 32u + ext_len) return "Hibas .Z80 fejlec";
+        if (ext_len != 23 && ext_len != 54 && ext_len != 55) return "Ismeretlen .Z80 verzió";
+        if (size < 32u + ext_len) return "Hibás .Z80 fejléc";
         uint8_t hw = d[34];
         // v2: 3, 4 = 128K; v3: 4.. = 128K / +2 / +3 / Pentagon (run as 128K)
         is128 = (ext_len == 23) ? (hw == 3 || hw == 4) : (hw >= 4);
@@ -395,10 +395,10 @@ const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *d, size_t size) {
         if (flags1 & 0x20) {
             if (!z80_decompress(src, src_len, &spec->memory[0x4000], 49152)) {
                 spectrum_reset(spec);
-                return "Hibas .Z80 adat";
+                return "Hibás .Z80 adat";
             }
         } else {
-            if (src_len < 49152) return "Hibas .Z80 (rovid adat)";
+            if (src_len < 49152) return "Hibás .Z80 (rövid adat)";
             memcpy(&spec->memory[0x4000], src, 49152);
         }
     } else {
@@ -426,7 +426,7 @@ const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *d, size_t size) {
                 else ok = z80_decompress(d + off, src_len, dst, 16384);
                 if (!ok) {
                     spectrum_reset(spec);
-                    return "Hibas .Z80 lap";
+                    return "Hibás .Z80 lap";
                 }
                 pages_loaded++;
             }
@@ -434,7 +434,7 @@ const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *d, size_t size) {
         }
         if (pages_loaded < (is128 ? 8 : 3)) {
             spectrum_reset(spec);
-            return "Hianyos .Z80 (lapok)";
+            return "Hiányos .Z80 (lapok)";
         }
         if (is128) {                                   // AY registers
             for (int r = 0; r < 16; r++) ay_set_reg(&spec->ay, (uint8_t)r, d[39 + r]);
@@ -493,7 +493,7 @@ static const char *load_sna128(spectrum_t *spec, const uint8_t *s, size_t size) 
     uint8_t p7ffd = s[49181];
     int n = p7ffd & 7;
     int extra = (n == 2 || n == 5) ? 6 : 5;
-    if (size != 49183u + (size_t)extra * 16384u) return "Hibas 128K .SNA meret";
+    if (size != 49183u + (size_t)extra * 16384u) return "Hibás 128K .SNA méret";
 
     spec_set_model(spec, SPECTRUM_128K);
     spec->port_7ffd = p7ffd;
@@ -521,5 +521,5 @@ const char *spectrum_load_snapshot(spectrum_t *spec, const uint8_t *data, size_t
         return NULL;
     }
     if (size == 131103 || size == 147487) return load_sna128(spec, data, size);
-    return "Hibas .SNA meret";
+    return "Hibás .SNA méret";
 }

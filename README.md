@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.11.1`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.12.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -98,6 +98,8 @@ A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a b
 | **Beépített TVC Botkormány: Balra** | `5` | Irány: Balra |
 | **Beépített TVC Botkormány: Jobbra** | `8` | Irány: Jobbra |
 | **Beépített TVC Botkormány: Tűz** (benyomás) | `SPACE` és `0` | Tűzgomb |
+
+**USB Commander:** a fájlok ábécérendben, elöl a mappák; a név mellett külön oszlopban a kiterjesztés (mappánál `DIR`), alul a pozíció (pl. `8/57`) és a betölthető típusok. FEL/LE lép, BAL/JOBB lapoz, RETURN / tűz / SPACE betölt vagy mappába lép, ESC / LOCK vissza. Az ékezetes fájlneveket (á é í ó ö ő ú ü ű) is helyesen mutatja és megnyitja (UTF-8 fájlnevek).
 
 A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×8 mátrix) és a MAME `tvc.cpp` alapján van beállítva.
 
@@ -207,7 +209,7 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | M | MSX1 (C-BIOS) |
 | B / ESC | vissza a TVC BASIC-be |
 
-A menü a legutóbb választott ponton nyílik meg újra.
+A menü a legutóbb választott ponton nyílik meg újra. Az eredeti firmware-re váltás kérdésére `I` vagy RETURN = igen.
 
 A menü a valódi TVC ROM alatt is tesztelhető az [Ep128web](https://kks2003.github.io/Ep128web/) emulátorban (RAM-ba fordítva, `X=USR(...)`-val indítva):
 

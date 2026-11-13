@@ -62,7 +62,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.11.1")
+pico_set_program_version(256k-emulator-fw "0.12.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
@@ -72,6 +72,7 @@ target_compile_definitions(256k-emulator-fw PRIVATE
     PICO_FLASH_ASSUME_CORE0_SAFE=1
     PICO_FLASH_ASSUME_CORE1_SAFE=1
     PICO_USE_SW_SPIN_LOCKS=0
+    EMU_FF_UTF8=1
 )
 
 # Generate PIO headers

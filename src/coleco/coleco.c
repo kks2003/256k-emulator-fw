@@ -67,7 +67,7 @@ static void cv_out(z80_bus_t *bus, uint16_t port, uint8_t val, int cycles) {
 static const char *const cv_bios_names[] = { "coleco.rom", "colecovision.rom", "coleco.bin", NULL };
 
 const char *coleco_load_cart(const uint8_t *rom, size_t size) {
-    if (size == 0 || size > CV_CART_MAX) return "Tul nagy cartridge (max 32k)";
+    if (size == 0 || size > CV_CART_MAX) return "Túl nagy cartridge (max 32k)";
     uint8_t *ram = emu_machine_ram();
     emu_machine_ram_claim(EMU_OWNER_COLECO);
     memset(ram + CV_CART_OFF, 0xFF, CV_CART_MAX);
@@ -80,7 +80,7 @@ const char *coleco_start(uint8_t *fb0, uint8_t *fb1) {
     ready = false;
     if (!cart_loaded || emu_machine_ram_owner() != EMU_OWNER_COLECO) {
         cart_loaded = false;
-        return "Valassz cartridge-et (.COL)";
+        return "Válassz cartridge-et (.COL)";
     }
     uint8_t *ram = emu_machine_ram();
     const char *err = sysrom_load(cv_bios_names, ram + CV_BIOS_OFF, 0x2000);

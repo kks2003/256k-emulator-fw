@@ -330,7 +330,7 @@ const char *ht1080z_insert_tape(const uint8_t *cas, size_t size) {
     // Level II tape: zero leader bytes, then the 0xA5 sync byte
     size_t i = 0;
     while (i < size && cas[i] == 0x00) i++;
-    if (i >= size || cas[i] != 0xA5) return "Nem Level II .CAS fajl";
+    if (i >= size || cas[i] != 0xA5) return "Nem Level II .CAS fájl";
     memset(&tape, 0, sizeof(tape));
     tape.data = cas;
     tape.size = (uint32_t)size;
@@ -348,14 +348,14 @@ const char *ht1080z_load_cmd(const uint8_t *cmd, size_t size) {
         pos += 2;
         if (type == 0x01) {                 // load block: addr + data
             if (len < 3) len += 256;        // 0, 1, 2 mean 256, 257, 258
-            if (pos + len > size) return "Hibas .CMD fajl";
+            if (pos + len > size) return "Hibás .CMD fájl";
             uint16_t addr = cmd[pos] | (cmd[pos + 1] << 8);
             for (uint32_t k = 2; k < len; k++) {
                 uint16_t a = (uint16_t)(addr + k - 2);
                 if (a >= 0x3C00) ht.mem[a] = cmd[pos + k];
             }
         } else if (type == 0x02) {          // transfer address
-            if (pos + 2 > size) return "Hibas .CMD fajl";
+            if (pos + 2 > size) return "Hibás .CMD fájl";
             ht.cpu.pc = cmd[pos] | (cmd[pos + 1] << 8);
             return NULL;
         } else if (len == 0) {
@@ -363,5 +363,5 @@ const char *ht1080z_load_cmd(const uint8_t *cmd, size_t size) {
         }
         pos += len;
     }
-    return "Nincs inditasi cim (.CMD)";
+    return "Nincs indítási cím (.CMD)";
 }

@@ -247,8 +247,8 @@ static int guess_mapper(const uint8_t *r, uint32_t size) {
 }
 
 const char *msx_load_cart(const uint8_t *rom, size_t size) {
-    if (size < 0x2000 || size > MSX_CART_MAX) return "Hibas meretu ROM (8k-512k)";
-    if (size & 0x1FFF) return "A ROM merete nem 8k tobbszorose";
+    if (size < 0x2000 || size > MSX_CART_MAX) return "Hibás méretű ROM (8k-512k)";
+    if (size & 0x1FFF) return "A ROM mérete nem 8k többszöröse";
     cart = rom;
     cart_size = (uint32_t)size;
     if (size <= 0x10000) {

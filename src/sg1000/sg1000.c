@@ -65,7 +65,7 @@ static void map_memory(void) {
 }
 
 const char *sg1000_load_cart(const uint8_t *rom, size_t size) {
-    if (size == 0 || size > SG_ROM_MAX) return "Hibas meretu cartridge";
+    if (size == 0 || size > SG_ROM_MAX) return "Hibás méretű cartridge";
     uint8_t *ram = emu_machine_ram();
     emu_machine_ram_claim(EMU_OWNER_SG1000);
     memset(ram + SG_ROM_OFF, 0xFF, SG_ROM_MAX);
@@ -86,7 +86,7 @@ const char *sg1000_start(uint8_t *fb0, uint8_t *fb1) {
     ready = false;
     if (!sg1000_has_cart()) {
         cart_loaded = false;
-        return "Valassz cartridge-et (.SG)";
+        return "Válassz cartridge-et (.SG)";
     }
     uint8_t *ram = emu_machine_ram();
     memset(&sg, 0, sizeof(sg));
