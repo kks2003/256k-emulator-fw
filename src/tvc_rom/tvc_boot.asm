@@ -285,6 +285,9 @@ show_menu:
 	cp '8'
 	jp z, start_sg1000
 
+	cp '9'
+	jp z, start_coleco
+
 	cp $1B                     ; ESC
 	jr z, .exit_menu
 
@@ -412,6 +415,10 @@ start_spectrum128:
 
 start_sg1000:
 	ld a, 9                    ; Sega SG-1000 (cartridge a pendrive-rol)
+	jr launch_emu
+
+start_coleco:
+	ld a, 10                   ; ColecoVision (BIOS: /roms/coleco.rom)
 	jr launch_emu
 
 launch_emu:
@@ -552,7 +559,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.8.0\r\n"
+	db " TVC256k MULTI-EMU v0.9.0\r\n"
 	db " ========================\r\n\r\n"
 	db " [1] ZX Spectrum 48K\r\n"
 	db " [2] Spectrum USB Commander\r\n"
@@ -562,8 +569,9 @@ msg_menu:
 	db " [6] HT-1080Z\r\n"
 	db " [7] ZX Spectrum 128K\r\n"
 	db " [8] Sega SG-1000\r\n"
+	db " [9] ColecoVision\r\n"
 	db " [ESC] Vissza a BASIC-be\r\n\r\n"
-	db " Valassz (1-8): ", 0
+	db " Valassz (1-9): ", 0
 
 msg_confirm_orig:
 	db "\r\n\r\n Eredeti TVC256k++ firmware\r\n"

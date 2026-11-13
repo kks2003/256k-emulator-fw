@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.8.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.9.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -24,7 +24,8 @@ A TVC számítógép ebben a felállásban egy intelligens „retro terminálké
 | **Sinclair ZX Spectrum 48K / 128K** | **256 × 192** | **100% pixel-pontos (24 px border)** | 🟢 Kész / Tesztelés alatt |
 | **Nintendo Game Boy (Classic)** | 160 × 144 | Középre zárt ablakban kerettel | 🟠 Kísérleti (Peanut-GB + minigb_apu hang) |
 | **Sega SG-1000** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti |
-| **ColecoVision / MSX1** | 256 × 192 | 100% pixel-pontos | 🟡 Tervezett |
+| **ColecoVision** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti (BIOS a pendrive-ról) |
+| **MSX1** | 256 × 192 | 100% pixel-pontos | 🟡 Tervezett |
 | **Commodore VIC-20** | 176 × 184 | Kényelmesen elfér a 256 pixelben | 🟡 Tervezett |
 | **Microkey Primo A-64** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti (ROM a pendrive-ról) |
 | **HT-1080Z** | 384 × 192 → 256 × 192 | 4 pixeles karaktercellák | 🟠 Kísérleti (ROM a pendrive-ról) |
@@ -113,6 +114,12 @@ Sega SG-1000 PAL időzítéssel (50 Hz, mint a TVC): Z80, TMS9918A videochip (mi
 
 - **Irányítás:** a beépített botkormány az 1., a külső (2.) botkormány a 2. kontroller; FIRE / **É** = 1. gomb, ACC / **Á** = 2. gomb; RETURN = PAUSE.
 - A TMS9918 színeit a TVC 16 színéből a legközelebbi helyettesíti.
+
+### 🕹️ ColecoVision (menü [9])
+
+ColecoVision PAL időzítéssel: Z80, TMS9928A (a képkocka-megszakítás NMI), SN76489A hang, 1 kB RAM. A **BIOS-t** a pendrive `/roms/coleco.rom` fájljából tölti (8 kB), a cartridge-et (`.COL`, legfeljebb 32 kB) a USB Commander (LOCK).
+
+- **Irányítás:** botkormány = 1. kontroller (a külső = 2.), FIRE / **É** = bal gomb, ACC / **Á** = jobb gomb, a 0–9 számgombok = számbillentyűzet, `*` gomb = `*`, `-`/`=` gomb = `#`.
 
 ### 🎮 Game Boy (menü [3], kísérleti)
 

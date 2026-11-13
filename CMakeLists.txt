@@ -51,6 +51,7 @@ add_executable(256k-emulator-fw
     src/sn76489.c
     src/tms9918.c
     src/sg1000/sg1000.c
+    src/coleco/coleco.c
     src/sysrom.c
     src/primo/primo.c
     src/ht1080z/ht1080z.c
@@ -60,7 +61,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.8.0")
+pico_set_program_version(256k-emulator-fw "0.9.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
