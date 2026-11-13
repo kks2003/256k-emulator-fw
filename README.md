@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.9.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.10.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -25,7 +25,7 @@ A TVC számítógép ebben a felállásban egy intelligens „retro terminálké
 | **Nintendo Game Boy (Classic)** | 160 × 144 | Középre zárt ablakban kerettel | 🟠 Kísérleti (Peanut-GB + minigb_apu hang) |
 | **Sega SG-1000** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti |
 | **ColecoVision** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti (BIOS a pendrive-ról) |
-| **MSX1** | 256 × 192 | 100% pixel-pontos | 🟡 Tervezett |
+| **MSX1 (C-BIOS)** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti |
 | **Commodore VIC-20** | 176 × 184 | Kényelmesen elfér a 256 pixelben | 🟡 Tervezett |
 | **Microkey Primo A-64** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti (ROM a pendrive-ról) |
 | **HT-1080Z** | 384 × 192 → 256 × 192 | 4 pixeles karaktercellák | 🟠 Kísérleti (ROM a pendrive-ról) |
@@ -121,6 +121,13 @@ ColecoVision PAL időzítéssel: Z80, TMS9928A (a képkocka-megszakítás NMI), 
 
 - **Irányítás:** botkormány = 1. kontroller (a külső = 2.), FIRE / **É** = bal gomb, ACC / **Á** = jobb gomb, a 0–9 számgombok = számbillentyűzet, `*` gomb = `*`, `-`/`=` gomb = `#`.
 
+### 🖥️ MSX1 (menü [M])
+
+Európai (50 Hz-es) MSX1 a szabad **C-BIOS** 0.29a rendszerrel (BSD jellegű licenc, [lib/cbios/LICENSE](lib/cbios/LICENSE), http://cbios.sourceforge.net/): Z80, TMS9929A, AY-3-8910 hang, 64 kB RAM, slotok az openMSX C-BIOS_MSX1_EU konfigurációja szerint. A C-BIOS-ban nincs BASIC: a 1. slotba tett cartridge-et indítja.
+
+- **Cartridge:** `.ROM` / `.MX1` a USB Commanderből (LOCK), legfeljebb 512 kB (a PSRAM-ban marad). Sima 8–64 kB-os ROM-ok és a Konami, Konami SCC (SCC hang nélkül), ASCII8, ASCII16 MegaROM-ok; a bankváltó típusát a firmware a ROM kódjából találja ki (mint az openMSX).
+- **Irányítás:** billentyűk felirat szerint, DEL = BS, ALT = GRAPH, **Ö Ü Ó Ő Ú = F1…F5**, `^` = STOP, Í = TAB; a botkormány az MSX 1. joystickja és a kurzorbillentyűk, FIRE / É = A gomb (és SPACE), ACC / Á = B gomb.
+
 ### 🎮 Game Boy (menü [3], kísérleti)
 
 A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
@@ -200,5 +207,6 @@ A menü **[4] Eredeti 256k++ FW** pontja (megerősítés: `I`) újraindítja a k
 ## 📜 Licenc
 
 GPL-3.0 Licenc.
-A Sinclair ZX Spectrum 48K ROM az Amstrad Ltd. engedélyével használható nem kereskedelmi célokra.
+A Sinclair ZX Spectrum 48K és 128K ROM-ok az Amstrad engedélyével terjeszthetők.
+A C-BIOS (MSX) a saját BSD jellegű licence alatt áll: lásd [lib/cbios/LICENSE](lib/cbios/LICENSE).
 A TVC busz és PIO kódok a [dikdom/tvc256kplusplus](https://github.com/dikdom/tvc256kplusplus) projektből származnak.

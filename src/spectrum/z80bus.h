@@ -30,6 +30,9 @@ struct z80_bus_s {
     int in_cycles;
     // cycles: T-states elapsed in the current z80emu run (for audio timing)
     void (*out)(z80_bus_t *bus, uint16_t port, uint8_t val, int cycles);
+    // Optional: called for writes to pages without a write mapping (ROM),
+    // e.g. MSX cartridge bank switching. NULL: such writes are ignored.
+    void (*rom_write)(z80_bus_t *bus, uint16_t addr, uint8_t val);
 };
 
 extern const uint8_t z80bus_open_page[Z80BUS_PAGE_SIZE];
@@ -52,6 +55,7 @@ static inline uint8_t z80bus_read(const z80_bus_t *bus, uint16_t a) {
 static inline void z80bus_write(z80_bus_t *bus, uint16_t a, uint8_t v) {
     uint8_t *p = bus->wr[a >> Z80BUS_PAGE_SHIFT];
     if (p) p[a & Z80BUS_PAGE_MASK] = v;
+    else if (bus->rom_write) bus->rom_write(bus, a, v);
 }
 
 #endif // Z80BUS_H

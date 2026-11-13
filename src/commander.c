@@ -8,6 +8,7 @@
 #include "ht1080z/ht1080z.h"
 #include "sg1000/sg1000.h"
 #include "coleco/coleco.h"
+#include "msx/msx.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -37,7 +38,7 @@ static char status_msg[32] = "";
 // What the Commander loads: Spectrum snapshots or Game Boy ROMs.
 // Each mode remembers its own folder.
 static int mode = COMMANDER_MODE_SPECTRUM;
-static char saved_path[COMMANDER_MODE_COUNT][128] = { "0:/", "0:/", "0:/", "0:/", "0:/", "0:/" };
+static char saved_path[COMMANDER_MODE_COUNT][128] = { "0:/", "0:/", "0:/", "0:/", "0:/", "0:/", "0:/" };
 
 static bool has_extension(const char *name, const char *ext);
 
@@ -56,6 +57,9 @@ static bool is_listed_file(const char *name) {
     }
     if (mode == COMMANDER_MODE_COLECO) {
         return has_extension(name, ".col");
+    }
+    if (mode == COMMANDER_MODE_MSX) {
+        return has_extension(name, ".rom") || has_extension(name, ".mx1");
     }
     return has_extension(name, ".sna") || has_extension(name, ".z80");
 }
@@ -334,12 +338,13 @@ static void load_selected_file(spectrum_t *spec) {
         load_tape_or_program(full_path, file_names[selected_idx]);
         return;
     }
-    if (mode == COMMANDER_MODE_SG1000 || mode == COMMANDER_MODE_COLECO) {
+    if (mode == COMMANDER_MODE_SG1000 || mode == COMMANDER_MODE_COLECO || mode == COMMANDER_MODE_MSX) {
         size_t size = 0;
         const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
         if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &size)) return;
         const char *err = (mode == COMMANDER_MODE_SG1000) ? sg1000_load_cart(file, size)
-                                                          : coleco_load_cart(file, size);
+                        : (mode == COMMANDER_MODE_COLECO) ? coleco_load_cart(file, size)
+                                                          : msx_load_cart(file, size);
         if (err) {
             set_status("%s", err);
             return;
@@ -488,6 +493,7 @@ void commander_render(uint8_t *fb) {
         "+--- USB COMMANDER (HT-1080Z) ---+",
         "+--- USB COMMANDER (SG-1000) ----+",
         "+--- USB COMMANDER (COLECO) -----+",
+        "+--- USB COMMANDER (MSX1) -------+",
     };
     static const char *const empty_msgs[COMMANDER_MODE_COUNT] = {
         "  A mappa ures (.SNA/.Z80)       ",
@@ -496,6 +502,7 @@ void commander_render(uint8_t *fb) {
         "  A mappa ures (.CAS/.CMD)       ",
         "  A mappa ures (.SG)             ",
         "  A mappa ures (.COL)            ",
+        "  A mappa ures (.ROM/.MX1)       ",
     };
     draw_string(fb, 1, 1, titles[mode], c_title, c_bg, 30);
 
