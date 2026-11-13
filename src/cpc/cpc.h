@@ -22,6 +22,7 @@
 
 const char *cpc_start(uint8_t *fb0, uint8_t *fb1);
 const char *cpc_insert_disk(uint8_t *dsk, size_t size);       // dsk must stay valid (PSRAM)
+const char *cpc_insert_tape(const uint8_t *cdt, size_t size);   // .CDT (TZX format), must stay valid
 const char *cpc_load_sna(const uint8_t *sna, size_t size);
 void cpc_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matrix);
 

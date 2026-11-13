@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.16.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.17.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -149,7 +149,7 @@ Jupiter Ace (Jupiter Cantab, 1982): Z80 3,25 MHz, Forth a ROM-ban, 32×24 karakt
 
 Amstrad CPC 6128: Z80 4 MHz, 128 kB RAM, Gate Array (mode 0/1/2, 27 szín), CRTC 6845, 8255 PPI, AY-3-8912 hang, µPD765 lemezvezérlő `.DSK` lemezképekkel (szabványos és „EXTENDED” formátum). A hardver a CPCWiki leírásai alapján.
 - **ROM-ok a pendrive-on:** `/roms/cpc6128.rom` (32 kB: OS + BASIC 1.1) és `/roms/amsdos.rom` (16 kB) – ugyanazok a fájlok, mint a MAME-ben / Caprice32-ben (az Amstrad engedélyezte a terjesztésüket emulátorokhoz).
-- **Programok** a USB Commanderből (LOCK): `.DSK` – az A: meghajtóba kerül, a gép újraindul, és magától beírja a `RUN"név` parancsot (a lemez első BASIC / bináris programja; ha nincs ilyen, `CAT`); `.SNA` pillanatkép – azonnal indul. A lemezre írás csak a memóriában marad (nem menti a pendrive-ra).
+- **Programok** a USB Commanderből (LOCK): `.DSK` – az A: meghajtóba kerül, a gép újraindul, és magától beírja a `RUN"név` parancsot (a lemez első BASIC / bináris programja; ha nincs ilyen, `CAT`); `.SNA` pillanatkép – azonnal indul. `.CDT` kazetta – a gép újraindul, beírja a `|TAPE`, `RUN"` parancsokat és leüt egy billentyűt; a szalag a kazettamotorral indul és áll, betöltés közben 8× gyorsan (a lemezkép és a kazetta ugyanazt a tárhelyet használja, egyszerre csak az egyik lehet betöltve). A lemezre írás csak a memóriában marad (nem menti a pendrive-ra).
 - **Kép:** a 320 / 640 pont széles CPC képet a firmware a 256 pontos overlay-re kicsinyíti (a mode 0 és mode 1 játékok jól néznek ki, a 80 oszlopos mode 2 szöveg nehezen olvasható); a 27 színt a TVC 16 színéből a legközelebbivel mutatja.
 - **Billentyűk:** felirat szerint; ALT = COPY, Ü = TAB, Ö = CAPS LOCK, Ó = CLR; botkormány = CPC joystick 1 és a kurzorbillentyűk, FIRE / É = tűz 1, ACC / Á = tűz 2; külső botkormány = joystick 2.
 

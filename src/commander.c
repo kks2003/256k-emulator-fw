@@ -62,7 +62,7 @@ static const commander_mode_info_t mode_info[COMMANDER_MODE_COUNT] = {
     [COMMANDER_MODE_SMS]      = { "MASTER SYSTEM", ".SMS" },
     [COMMANDER_MODE_GG]       = { "GAME GEAR",    ".GG" },
     [COMMANDER_MODE_JUPACE]   = { "JUPITER ACE",  ".TAP" },
-    [COMMANDER_MODE_CPC]      = { "AMSTRAD CPC",  ".DSK .SNA" },
+    [COMMANDER_MODE_CPC]      = { "AMSTRAD CPC",  ".DSK .CDT .SNA" },
 };
 
 static bool is_listed_file(const char *name) {
@@ -412,6 +412,9 @@ static void load_selected_file(spectrum_t *spec) {
             // the disk image stays in PSRAM (tape area: the CPC has no tape here)
             if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
             err = cpc_insert_disk(emu_psram(EMU_PSRAM_TAPE), size);
+        } else if (has_extension(file_names[selected_idx], ".cdt")) {
+            if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
+            err = cpc_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
         } else {
             if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_FILE), EMU_PSRAM_FILE_MAX, &size)) return;
             err = cpc_load_sna(emu_psram(EMU_PSRAM_FILE), size);

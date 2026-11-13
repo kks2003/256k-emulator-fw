@@ -9,6 +9,7 @@
 #include "sysrom.h"
 #include "ay8912.h"
 #include "commander.h"
+#include "spectrum_tape.h"   // the .CDT player (TZX format)
 
 #include <string.h>
 
@@ -53,6 +54,9 @@ typedef struct {
     int vsync_left;
     int crtc_line;                  // lines since the CRTC frame start
 
+    // Tape (.CDT): one CPC line (64 us) = 224 T-states of the TZX 3.5 MHz clock
+    uint32_t tape_time;
+
     // PPI 8255
     uint8_t ppi_a, ppi_c, ppi_ctrl;
     uint8_t keys[10];               // keyboard lines, active low
@@ -65,7 +69,7 @@ static bool lock_latched = true;
 static bool roms_ok = false;
 
 // Auto-typing (disk autostart)
-static char autotype[24];
+static char autotype[32];
 static int autotype_pos = -1, autotype_wait = 0;
 
 // -----------------------------------------------------------------------------
@@ -174,7 +178,11 @@ static uint8_t cpc_in(z80_bus_t *bus, uint16_t port) {
     if (!(port & 0x0800)) {                                 // PPI
         switch ((port >> 8) & 3) {
             case 0: v = ((cpc.ppi_c >> 6) == 1) ? psg_read() : cpc.ppi_a; break;
-            case 1: v = (uint8_t)(0x7E | (cpc.vsync_left > 0 ? 1 : 0)); break;  // Amstrad, 50 Hz
+            case 1: {                                       // Amstrad, 50 Hz, VSYNC, tape in
+                v = (uint8_t)(0x7E | (cpc.vsync_left > 0 ? 1 : 0));
+                if ((cpc.ppi_c & 0x10) && zxtape_level_at(cpc.tape_time + (uint32_t)bus->in_cycles)) v |= 0x80;
+                break;
+            }
             case 2: v = cpc.ppi_c; break;
         }
     }
@@ -297,6 +305,9 @@ static void update_keys(const uint8_t *m) {
             char c = autotype[step / 6];
             if (!c) {
                 autotype_pos = -1;
+            } else if (c == '~') {                          // pause ~1 s
+                autotype_wait = 50;
+                autotype_pos += 6;
             } else {
                 if (step % 6 < 3) {
                     bool sh;
@@ -362,7 +373,12 @@ static void crtc_new_frame(void) {
     cpc.ma_row = (uint16_t)(((cpc.crtc[12] & 0x3F) << 8) | cpc.crtc[13]);
 }
 
+static bool tape_running(void) {
+    return (cpc.ppi_c & 0x10) && zxtape_loaded() && !zxtape_finished();   // motor on
+}
+
 static void end_of_line(void) {
+    if (tape_running()) cpc.tape_time += CPC_CYCLES_PER_LINE;
     // Gate Array interrupt counter: one step per HSYNC, interrupt every 52;
     // two HSYNCs after the VSYNC starts it is synchronised to the frame
     if (++cpc.int_counter >= 52) {
@@ -486,6 +502,7 @@ static void plan_autostart(void) {
 }
 
 const char *cpc_insert_disk(uint8_t *dsk, size_t size) {
+    zxtape_eject();                             // same PSRAM area as the tape image
     const char *err = fdc_insert(&cpc.fdc, dsk, size);
     if (err) return err;
     if (!roms_ok) {
@@ -499,6 +516,27 @@ const char *cpc_insert_disk(uint8_t *dsk, size_t size) {
         ready = true;
     }
     plan_autostart();
+    return NULL;
+}
+
+const char *cpc_insert_tape(const uint8_t *cdt, size_t size) {
+    if (size < 10 || memcmp(cdt, "ZXTape!\x1A", 8) != 0) return "Nem .CDT fájl";
+    const char *err;
+    if (!roms_ok || emu_machine_ram_owner() != EMU_OWNER_CPC) {
+        err = cpc_start(NULL, NULL);
+        if (err) return err;
+    } else {
+        reset_machine();
+        ready = true;
+    }
+    cpc.fdc.image = NULL;                       // same PSRAM area as the disk image
+    err = zxtape_insert(cdt, size, true);
+    if (err) return err;
+    // the 6128 loads from disc by default: |TAPE, RUN", then a key for
+    // "Press PLAY then any key"
+    strcpy(autotype, "|TAPE\nRUN\"\n~ ");
+    autotype_pos = 0;
+    autotype_wait = 150;
     return NULL;
 }
 
@@ -555,6 +593,8 @@ const char *cpc_load_sna(const uint8_t *s, size_t size) {
     return NULL;
 }
 
+static void run_frame(uint8_t *fb);
+
 void cpc_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matrix) {
     if (tvc_matrix[6] & 0x20) {                             // LOCK: Commander
         if (!lock_latched) {
@@ -568,6 +608,22 @@ void cpc_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matr
     if (!ready) return;
 
     update_keys(tvc_matrix);
+    // while the tape motor runs: 8 frames per TVC frame (only the last shown)
+    int frames = tape_running() ? 8 : 1;
+    for (int f = 0; f < frames; f++) {
+        bool last = f == frames - 1;
+        run_frame(last ? fb : NULL);
+        ay_end_frame(&cpc.psg, cpc.psg_buf);
+    }
+    if (audio_buf) {
+        for (int i = 0; i < AY_SAMPLES_PER_FRAME; i++) {
+            uint32_t v = 16384u + 2u * cpc.psg_buf[i];       // 16-bit DAC
+            audio_buf[i] = ((v >> 8) << 16) | (v & 0xFF);
+        }
+    }
+}
+
+static void run_frame(uint8_t *fb) {
     int done = 0;
     for (int line = 0; line < CPC_LINES; line++) {
         if (cpc.int_pending && cpc.cpu.iff1) {
@@ -580,13 +636,5 @@ void cpc_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matr
         int target = (line + 1) * CPC_CYCLES_PER_LINE;
         if (target > done) done += Z80Emulate(&cpc.cpu, target - done, &cpc);
         end_of_line();
-    }
-
-    ay_end_frame(&cpc.psg, cpc.psg_buf);
-    if (audio_buf) {
-        for (int i = 0; i < AY_SAMPLES_PER_FRAME; i++) {
-            uint32_t v = 16384u + 2u * cpc.psg_buf[i];       // 16-bit DAC
-            audio_buf[i] = ((v >> 8) << 16) | (v & 0xFF);
-        }
     }
 }
