@@ -69,6 +69,7 @@ static uint audio_pwm_slice;
 #define REG_SYS_COMMAND       0x00
 #define REG_SCREEN_VIDEOMODE  0xA0
 #define REG_EMU_COMMAND       0xD0
+#define REG_FW_SLOTS          0xD8 // read: bit n = firmware slot n holds a valid image
 #define REG_EMU_KBD_BASE      0xE0 // 0xE0..0xE9: Direct 10 keyboard matrix rows (Row 0..9)
 
 // -----------------------------------------------------------------------------
@@ -105,6 +106,9 @@ static volatile bool core0_vsync_trigger = false;
 // IRQ always returns within a single Z80 bus cycle.
 #define EMU_CMD_NONE 0xFF
 static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
+
+// Valid firmware slots (bit n = slot n), checked once at boot (fw_select.h)
+static volatile uint8_t fw_slots_valid = 0;
 
 // Which emulator runs while emu_running (Core 0 only)
 typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z } emu_kind_t;
@@ -173,6 +177,7 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) data = video_mode;
                 else if (register_select == REG_EMU_COMMAND) data = emu_running ? 1 : 0;
+                else if (register_select == REG_FW_SLOTS) data = fw_slots_valid;
             }
             set_data_out(data);
             enable_data_bus();
@@ -428,7 +433,8 @@ static void process_emu_command(void) {
         }
         case 5: // Nintendo Game Boy (ROM from the pendrive, see gameboy.h)
             emu_kind = EMU_KIND_GAMEBOY;
-            stop_audio(); // no Game Boy sound yet
+            fill_silence(audio_buffers[0]);
+            fill_silence(audio_buffers[1]);
             gameboy_draw_border(tvc_overlay_fb[0]);
             gameboy_draw_border(tvc_overlay_fb[1]);
             if (!gameboy_has_rom()) {
@@ -483,6 +489,9 @@ int main(void) {
     // 0. Another firmware image selected from the TVC menu? Jump into it
     //    before touching any hardware (see fw_select.h).
     fw_select_boot_check();
+    for (uint8_t slot = 0; slot < FW_SLOT_COUNT; slot++) {
+        if (fw_select_slot_valid(slot)) fw_slots_valid |= (uint8_t)(1u << slot);
+    }
 
     // 1. Voltage & System Clock: 336 MHz @ 1.25V (Official TVC256k++ config)
     vreg_set_voltage(VREG_VOLTAGE_1_25);
@@ -598,30 +607,6 @@ int main(void) {
 
             if (!emu_running) continue;
 
-            if (emu_kind == EMU_KIND_GAMEBOY) {
-                usb_host_poll();
-                uint8_t *fb = tvc_overlay_fb[fb_render_idx];
-                bool was_commander = commander_is_active();
-                if (was_commander) {
-                    commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
-                    if (commander_is_active()) {
-                        commander_render(fb);
-                    } else {
-                        // Commander closed: clear its leftovers in both buffers
-                        gameboy_draw_border(tvc_overlay_fb[0]);
-                        gameboy_draw_border(tvc_overlay_fb[1]);
-                    }
-                } else {
-                    gameboy_run_tvc_frame(fb, (const uint8_t *)tvc_kbd_matrix);
-                }
-
-                uint8_t cur = fb_render_idx;
-                fb_render_idx = fb_display_idx;
-                fb_display_idx = cur;
-                spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
-                continue;
-            }
-
             // Start playing audio buffer prepared during previous frame via DMA
             if (dma_channel_is_busy(AUDIO_DMA_CHAN)) {
                 dma_channel_abort(AUDIO_DMA_CHAN);
@@ -635,6 +620,32 @@ int main(void) {
 
             // Point emulator audio rendering to current back-buffer
             spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
+
+            if (emu_kind == EMU_KIND_GAMEBOY) {
+                usb_host_poll();
+                uint8_t *fb = tvc_overlay_fb[fb_render_idx];
+                bool was_commander = commander_is_active();
+                if (was_commander) {
+                    fill_silence(audio_buffers[audio_render_buf_idx]);
+                    commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
+                    if (commander_is_active()) {
+                        commander_render(fb);
+                    } else {
+                        // Commander closed: clear its leftovers in both buffers
+                        gameboy_draw_border(tvc_overlay_fb[0]);
+                        gameboy_draw_border(tvc_overlay_fb[1]);
+                    }
+                } else {
+                    gameboy_run_tvc_frame(fb, audio_buffers[audio_render_buf_idx],
+                                          (const uint8_t *)tvc_kbd_matrix);
+                }
+
+                uint8_t cur = fb_render_idx;
+                fb_render_idx = fb_display_idx;
+                fb_display_idx = cur;
+                spectrum.framebuffer = tvc_overlay_fb[fb_render_idx];
+                continue;
+            }
 
             // Service USB Host tasks
             usb_host_poll();

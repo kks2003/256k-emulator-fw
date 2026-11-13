@@ -45,6 +45,7 @@ add_executable(256k-emulator-fw
     src/commander.c
     src/fw_select.c
     src/gameboy.c
+    lib/minigb_apu/minigb_apu.c
     src/emu_mem.c
     src/sysrom.c
     src/primo/primo.c
@@ -55,7 +56,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.6.1")
+pico_set_program_version(256k-emulator-fw "0.6.2")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
@@ -80,6 +81,7 @@ target_include_directories(256k-emulator-fw PRIVATE
     ${CMAKE_CURRENT_LIST_DIR}/lib/pico-pio-usb/src
     ${CMAKE_CURRENT_LIST_DIR}/lib/littlefs
     ${CMAKE_CURRENT_LIST_DIR}/lib/peanut-gb
+    ${CMAKE_CURRENT_LIST_DIR}/lib/minigb_apu
 )
 
 target_link_libraries(256k-emulator-fw
@@ -96,6 +98,10 @@ target_link_libraries(256k-emulator-fw
 )
 
 pico_add_extra_outputs(256k-emulator-fw)
+
+# Game Boy sound (minigb_apu): 44.1 kHz like the card's audio output, int16
+set_source_files_properties(src/gameboy.c lib/minigb_apu/minigb_apu.c PROPERTIES
+    COMPILE_DEFINITIONS "AUDIO_SAMPLE_RATE=44100;MINIGB_APU_AUDIO_FORMAT_S16SYS")
 
 # -----------------------------------------------------------------------------
 # Firmware slot 1: original TVC256k++ firmware (see orig-fw/tvc256kpp.cmake)

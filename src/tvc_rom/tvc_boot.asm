@@ -32,6 +32,7 @@ void_ret:
 REG_SYS_COMMAND             equ $00
 REG_SCREEN_VIDEOMODE        equ $A0
 REG_EMU_COMMAND             equ $D0     ; 0: Stop, 1: Run ZX Spectrum, 2: Reset
+REG_FW_SLOTS                equ $D8     ; olvasas: n. bit = az n. firmware-slot ervenyes
 REG_EMU_KBD_BASE            equ $E0     ; $E0..$E9: TVC matrix sorok (0..9) közvetlen regiszterei
 
 PORT02_SHADOW               equ $0003
@@ -299,6 +300,23 @@ CMD_BOOT_ORIGINAL           equ $10    ; REG_EMU_COMMAND: 2. firmware inditasa
 COLD_FLAG                   equ $0B22  ; $FF: hideg RESET kell (TVC ROM lista)
 
 boot_original_fw:
+	; Van-e ervenyes eredeti firmware (1. slot) a kartya flash-en?
+	ld a, (card_base_port)
+	ld c, a
+	ld a, REG_FW_SLOTS
+	out (c), a
+	inc c
+	in a, (c)
+	dec c
+	bit 1, a
+	jr nz, .orig_present
+	ld hl, msg_no_orig
+	call print_cstring
+	rst $30                    ; gombnyomasra vissza a menube
+	db $91
+	jp show_menu
+
+.orig_present:
 	ld hl, msg_confirm_orig
 	call print_cstring
 .confirm_loop:
@@ -520,7 +538,7 @@ print_cstring:
 msg_menu:
 	db 12                       ; CLS kód TVC-n
 	db "\r\n ========================\r\n"
-	db " TVC256k MULTI-EMU v0.6.1\r\n"
+	db " TVC256k MULTI-EMU v0.6.2\r\n"
 	db " ========================\r\n\r\n"
 	db " [1] ZX Spectrum 48K\r\n"
 	db " [2] Spectrum USB Commander\r\n"
@@ -534,6 +552,12 @@ msg_menu:
 msg_confirm_orig:
 	db "\r\n\r\n Eredeti TVC256k++ firmware\r\n"
 	db " kikapcsolasig. Biztos? (I/N) ", 0
+
+msg_no_orig:
+	db "\r\n\r\n Az eredeti firmware nincs\r\n"
+	db " a kartya flash-en! A\r\n"
+	db " 256k-multi-fw.uf2 fajlt\r\n"
+	db " kell feltolteni. (gomb)", 0
 
 msg_switching:
 	db "\r\n Atvaltas, a TVC ujraindul...\r\n", 0

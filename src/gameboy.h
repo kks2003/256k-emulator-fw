@@ -6,7 +6,8 @@
 #include <stdint.h>
 
 // -----------------------------------------------------------------------------
-// Nintendo Game Boy (DMG) emulation with Peanut-GB (lib/peanut-gb, MIT)
+// Nintendo Game Boy (DMG) emulation with Peanut-GB (lib/peanut-gb, MIT) and
+// its companion sound emulator minigb_apu (lib/minigb_apu, MIT)
 // -----------------------------------------------------------------------------
 // The cartridge ROM is loaded from the USB pendrive (USB Commander, .gb/.gbc)
 // into the card's 8 MB PSRAM and read through the cached XIP window. Cartridge
@@ -34,8 +35,9 @@ uint8_t *gameboy_rom_buffer(size_t *max_size);
 const char *gameboy_start(size_t rom_size);
 bool gameboy_has_rom(void);
 
-// Run the emulation for one 50 Hz TVC frame and draw into fb (256x240 4bpp).
-void gameboy_run_tvc_frame(uint8_t *fb, const uint8_t *tvc_matrix);
+// Run the emulation for one 50 Hz TVC frame: draw into fb (256x240 4bpp) and
+// render the sound into audio_buf (882 samples of (L << 16) | R, 8-bit PWM).
+void gameboy_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matrix);
 
 // Fill fb with the static Game Boy screen border.
 void gameboy_draw_border(uint8_t *fb);

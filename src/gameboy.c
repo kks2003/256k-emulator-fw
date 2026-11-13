@@ -6,9 +6,53 @@
 #include "pico/stdlib.h"
 
 // Peanut-GB configuration (single-header library, implementation here)
-#define ENABLE_SOUND 0
+// Sound: minigb_apu (44.1 kHz, signed 16-bit stereo; set for this file and
+// minigb_apu.c in CMakeLists.txt)
+#include "minigb_apu.h"
+static struct minigb_apu_ctx apu;
+static uint8_t audio_read(const uint16_t addr) { return minigb_apu_audio_read(&apu, addr); }
+static void audio_write(const uint16_t addr, const uint8_t val) { minigb_apu_audio_write(&apu, addr, val); }
+
+#define ENABLE_SOUND 1
 #define ENABLE_LCD 1
 #include "peanut_gb.h"
+
+// Every Game Boy frame (59.73 Hz) yields AUDIO_SAMPLES (738) samples, every
+// TVC frame (50 Hz) plays 882: a small FIFO evens it out.
+#define TVC_AUDIO_SAMPLES 882
+#define AUDIO_FIFO_LEN    4096                 // stereo samples (power of 2)
+#define APU_FRAME_MAX 1480                      // >= AUDIO_SAMPLES_TOTAL (2 x 738 at 44.1 kHz)
+static audio_sample_t apu_frame[APU_FRAME_MAX];
+static uint32_t audio_fifo[AUDIO_FIFO_LEN];    // packed 8-bit PWM levels (L << 16) | R
+static uint32_t fifo_wr, fifo_rd;
+static uint32_t last_sample = (128u << 16) | 128u;
+
+static inline uint32_t pwm_level(int32_t s) {
+    // APU output: 4 channels of +-VOL_INIT_MAX (= 32767 / 8) mixed
+    int32_t v = (s >> 7) + 128;
+    if (v < 0) v = 0;
+    if (v > 255) v = 255;
+    return (uint32_t)v;
+}
+
+static void audio_push_gb_frame(void) {
+    if (AUDIO_SAMPLES_TOTAL > APU_FRAME_MAX) return;   // (cannot happen at 44.1 kHz)
+    minigb_apu_audio_callback(&apu, apu_frame);
+    for (unsigned i = 0; i < AUDIO_SAMPLES; i++) {
+        if (fifo_wr - fifo_rd >= AUDIO_FIFO_LEN) break;   // full: drop
+        audio_fifo[fifo_wr++ & (AUDIO_FIFO_LEN - 1)] =
+            (pwm_level(apu_frame[2 * i]) << 16) | pwm_level(apu_frame[2 * i + 1]);
+    }
+}
+
+static void audio_pop_tvc_frame(uint32_t *out) {
+    for (int i = 0; i < TVC_AUDIO_SAMPLES; i++) {
+        if (fifo_rd != fifo_wr) last_sample = audio_fifo[fifo_rd++ & (AUDIO_FIFO_LEN - 1)];
+        if (out) out[i] = last_sample;                    // underrun: hold the level
+    }
+    // Keep the latency low (at most ~3 TVC frames buffered)
+    while (fifo_wr - fifo_rd > 3 * TVC_AUDIO_SAMPLES) fifo_rd++;
+}
 
 // PSRAM layout (emu_mem.h)
 #define GB_ROM_MAX_SIZE    EMU_PSRAM_GB_ROM_MAX  // 6 MB (largest DMG carts are 4 MB)
@@ -114,6 +158,9 @@ const char *gameboy_start(size_t rom_size) {
     memset(cart_ram, 0xFF, cart_ram_size);
 
     gb_init_lcd(&gb, gb_lcd_draw_line);
+    minigb_apu_audio_init(&apu);
+    fifo_wr = fifo_rd = 0;
+    last_sample = (128u << 16) | 128u;
     gb.direct.joypad = 0xFF; // all released (active low)
     frame_acc = 0;
     lock_latched = true;     // the key that started us may still be held
@@ -142,7 +189,7 @@ static void update_joypad(const uint8_t *m) {
     gb.direct.joypad = (uint8_t)~pressed; // active low
 }
 
-void gameboy_run_tvc_frame(uint8_t *fb, const uint8_t *tvc_matrix) {
+void gameboy_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matrix) {
     // LOCK (row 6, bit 5): ROM selector
     if (tvc_matrix[6] & 0x20) {
         if (!lock_latched) {
@@ -169,7 +216,9 @@ void gameboy_run_tvc_frame(uint8_t *fb, const uint8_t *tvc_matrix) {
     while (frame_acc >= 5000 && frames < 2 && rom_loaded) {
         frame_acc -= 5000;
         gb_run_frame(&gb);
+        audio_push_gb_frame();
         frames++;
     }
     if (frame_acc > 5000) frame_acc = 0; // fell behind: don't try to catch up
+    audio_pop_tvc_frame(audio_buf);
 }
