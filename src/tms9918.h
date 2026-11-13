@@ -6,7 +6,8 @@
 
 // -----------------------------------------------------------------------------
 // Texas Instruments TMS9918A / TMS9929A video display processor
-// (SG-1000, ColecoVision, MSX1). 256x192, 16 colours, 32 sprites.
+// (SG-1000, ColecoVision, MSX1). 256x192, 16 colours, 32 sprites, drawn
+// line by line.
 // Modes: Graphics I, Graphics II, Text (40x24, 6-pixel characters) and
 // Multicolor; sprites 8x8 / 16x16, magnified, max. 4 per line (5th sprite
 // flag), collision flag. The picture is drawn into the TVC overlay
@@ -21,6 +22,7 @@ typedef struct {
     uint8_t latch;          // first byte of a control port pair
     bool second;            // waiting for the second control byte
     uint8_t read_buf;
+    bool fifth_done;        // 5th sprite flag already set in this frame
 } tms9918_t;
 
 void tms9918_init(tms9918_t *v, uint8_t *vram16k);
@@ -36,7 +38,12 @@ static inline bool tms9918_irq(const tms9918_t *v) {
     return (v->status & 0x80) && (v->reg[1] & 0x20);
 }
 
-// Start of the vertical blank: draw the frame into fb, set the frame flag
+// Draw active line y (0..191) into fb (may be NULL: sprite flags only).
+// Called line by line while the CPU runs, so register and VRAM changes in
+// the middle of the picture (split screens) show as on the real chip.
+void tms9918_line(tms9918_t *v, int y, uint8_t *fb);
+
+// Start of the vertical blank: borders into fb, set the frame flag
 void tms9918_vblank(tms9918_t *v, uint8_t *fb);
 
 #endif // TMS9918_H

@@ -156,6 +156,7 @@ void coleco_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_m
     // The VDP frame interrupt is wired to NMI (edge triggered)
     int done = 0;
     for (int line = 0; line < CV_LINES; line++) {
+        if (line < 192) tms9918_line(&cv.vdp, line, fb);
         if (line == 192) tms9918_vblank(&cv.vdp, fb);
         bool irq = tms9918_irq(&cv.vdp);
         if (irq && !cv.nmi_line) Z80NonMaskableInterrupt(&cv.cpu, &cv);
