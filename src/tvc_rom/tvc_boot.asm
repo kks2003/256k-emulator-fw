@@ -305,9 +305,20 @@ show_menu:
 	ld c, 1
 	rst $30
 	db F_VMODE
-	ld de, menu_palette
+	; A PAL hivas alatt az OS a SYS ROM-ot lapozza a $C000-$FFFF teruletre,
+	; ezert a 4 paletta-bajtot a TVC RAM-jaba (a verembe) tesszuk, nem a
+	; kartya ROM-jabol adjuk at.
+	ld hl, (menu_palette + 2)
+	push hl
+	ld hl, (menu_palette)
+	push hl
+	ld hl, 0
+	add hl, sp
+	ex de, hl                  ; DE -> a 4 bajt a veremben
 	rst $30
 	db F_PAL
+	pop hl
+	pop hl
 	ld a, MENU_BORDER
 	ld (BORDER_VAR), a
 	call ink_normal
@@ -832,7 +843,7 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.17.0     USB / pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.17.1     USB / pendrive", 0
 	db 2, 3, INK_TITLE, "==============================", 0
 	db 2, 19, INK_TITLE, "==============================", 0
 	db 2, 20, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
