@@ -23,6 +23,7 @@
 #include "coleco/coleco.h"
 #include "msx/msx.h"
 #include "sms/sms.h"
+#include "jupace/jupace.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -115,7 +116,7 @@ static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
 static volatile uint8_t fw_slots_valid = 0;
 
 // Which emulator runs while emu_running (Core 0 only)
-typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS } emu_kind_t;
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE } emu_kind_t;
 static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
@@ -445,6 +446,17 @@ static void process_emu_command(void) {
             msx_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
             emu_running = true;
             break;
+        case 14: { // Jupiter Ace (ROM from the pendrive, see jupace/jupace.h)
+            emu_kind = EMU_KIND_JUPACE;
+            commander_close();
+            const char *err = jupace_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_JUPACE);
+                commander_set_status(err);
+            }
+            emu_running = true;
+            break;
+        }
         case 12: // Sega Master System (cartridge from the pendrive)
         case 13: // Sega Game Gear
             emu_kind = EMU_KIND_SMS;
@@ -707,7 +719,8 @@ int main(void) {
                     commander_render(tvc_overlay_fb[fb_render_idx]);
                 } else if (emu_kind == EMU_KIND_PRIMO || emu_kind == EMU_KIND_HT1080Z ||
                            emu_kind == EMU_KIND_SG1000 || emu_kind == EMU_KIND_COLECO ||
-                           emu_kind == EMU_KIND_MSX || emu_kind == EMU_KIND_SMS) {
+                           emu_kind == EMU_KIND_MSX || emu_kind == EMU_KIND_SMS ||
+                           emu_kind == EMU_KIND_JUPACE) {
                     // Commander closed: clear its leftovers in the border
                     memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
                     memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
@@ -716,6 +729,10 @@ int main(void) {
                 primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                     audio_buffers[audio_render_buf_idx],
                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_JUPACE) {
+                jupace_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                     audio_buffers[audio_render_buf_idx],
+                                     (const uint8_t *)tvc_kbd_matrix);
             } else if (emu_kind == EMU_KIND_SMS) {
                 sms_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                   audio_buffers[audio_render_buf_idx],

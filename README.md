@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.13.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Verzió: `v0.14.0`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
 
 ---
 
@@ -137,6 +137,13 @@ Sega Master System (európai, PAL 50 Hz) és Game Gear: Z80, „mode 4” VDP (4
 - **Irányítás:** botkormány (beépített / külső 2) = 1. / 2. kontroller, FIRE / É = 1. gomb, ACC / Á = 2. gomb, RETURN = PAUSE (SMS) / START (Game Gear), LOCK = cartridge választó.
 - A régi SG-1000 játékok (TMS9918 módok) az SG-1000 emulátoron futnak (menü [8]).
 
+### 🔤 Jupiter Ace (menü [J])
+
+Jupiter Ace (Jupiter Cantab, 1982): Z80 3,25 MHz, Forth a ROM-ban, 32×24 karakteres kép átdefiniálható karakterkészlettel, csipogó, 51 kB RAM (3 kB beépített + 48 kB bővítés). A hardver a MAME `cantab/jupace.cpp` alapján.
+- **ROM:** a pendrive `/roms/jupace.rom` fájlja (8 kB; a MAME `rom-a.z1` + `rom-b.z2` egymás után).
+- **Programok:** `.TAP` szalag a USB Commanderből (LOCK), utána az Ace-en `LOAD név` (szótár) vagy `0 0 BLOAD név` (bájtok). A szalag csak akkor halad, amikor az Ace olvassa, és gyorsítva (8×) töltődik.
+- **Billentyűk:** felirat szerint (Spectrum-szerű kiosztás), SHIFT = SHIFT, ALT = SYMBOL SHIFT, DEL = DELETE, botkormány = kurzor (SHIFT + 5/6/7/8), FIRE / É = SPACE. A Forth szavak nagybetűsek: CAPS LOCK = SHIFT + 2.
+
 ### 🎮 Game Boy (menü [5], kísérleti)
 
 A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
@@ -216,6 +223,7 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | M | MSX1 (C-BIOS) |
 | S | Sega Master System |
 | G | Sega Game Gear |
+| J | Jupiter Ace |
 | B / ESC | vissza a TVC BASIC-be |
 
 A menü a legutóbb választott ponton nyílik meg újra. Az eredeti firmware-re váltás kérdésére `I` vagy RETURN = igen.
