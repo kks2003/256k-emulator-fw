@@ -1,86 +1,82 @@
 # 256k-emulator-fw
 
-**Multi-Emulator Firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B MCU)**  
-**Verzió: `v0.17.7`** *(ZX Spectrum 48K, USB Commander .SNA/.Z80 betöltéssel, kísérleti Game Boy emuláció, és az eredeti TVC256k++ firmware választható 2. firmware-ként)*
+**Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
+**Verzió: `v0.17.7`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
 ## 🎯 Célkitűzés
 
-A projekt célja, hogy a **Videoton TVC** számítógéphez készült **TVC256k++ bővítőkártya** hardveres képességeit (RP2350B kétmagos mikrokontroller, 8 MB PSRAM, 16 MB Flash, hardveres videó overlay) kihasználva **klasszikus retro rendszereket emuláljon** közvetlenül a TVC-n.
+A projekt célja, hogy a **Videoton TVC** számítógéphez készült **TVC256k++ bővítőkártya** hardveres képességeit (RP2350B kétmagos mikrokontroller, 8 MB PSRAM, 16 MB flash, hardveres videó overlay) kihasználva **klasszikus retro gépeket emuláljon** közvetlenül a TVC-n.
 
-A TVC számítógép ebben a felállásban egy intelligens „retro terminálként” működik:
-- **Kijelző:** A TVC monitorán / TV-jén jelenik meg az emulált gép képe a kártya hardveres RGB overlay-e segítségével.
-- **Billentyűzet:** A TVC saját fizikai billentyűzete vezérli az emulált játékokat és rendszereket.
-- **Autoboot:** A kártya beépített I/O ROM-jából (`$C000–$DFFF`) a TVC bekapcsoláskor azonnal, automatikusan elindítja a bridge kódot — külső kazettás vagy lemezes betöltésre **nincs szükség**.
-- **Meglévő adatok védelme:** A firmware kizárólag a Flash memória első 1 MB-ját használja, a meglévő 15 MB-os LittleFS Flash meghajtó tartalmát **nem bántja és nem törli**.
+A TVC ebben a felállásban „retro terminálként” működik:
+- **Kép:** a TVC monitorán / TV-jén jelenik meg az emulált gép képe, a kártya hardveres overlay-én (256×240 pont, 16 szín). Az overlay körül a TVC kerete fekete.
+- **Hang:** a kártya 16 bites PWM DAC-ja, 44,1 kHz-en, folyamatos lejátszással a TVC képkocka-üteméhez igazítva.
+- **Billentyűzet:** a TVC saját billentyűzete és botkormánya (a külső botkormány is) vezérli az emulált gépet.
+- **Programok:** USB pendrive-ról, a beépített USB Commanderrel (snapshot, cartridge, kazetta- és lemezkép).
+- **Menü:** a kártya I/O ROM-jában (`$C000–$DFFF`); a TVC BASIC-ből az `EXT n` paranccsal jön elő.
+- **Meglévő adatok védelme:** a firmware a flash első 1 MB-ját használja, a meglévő 15 MB-os LittleFS flash meghajtót **nem bántja**.
 
 ---
 
-## 🕹️ Támogatott és tervezett rendszerek
+## 🕹️ Gépek
 
-| Rendszer | Felbontás | Natív illeszkedés | Státusz |
-| :--- | :---: | :---: | :---: |
-| **Sinclair ZX Spectrum 48K / 128K** | **256 × 192** | **100% pixel-pontos (24 px border)** | 🟢 Kész / Tesztelés alatt |
-| **Nintendo Game Boy (Classic)** | 160 × 144 | Középre zárt ablakban kerettel | 🟠 Kísérleti (Peanut-GB + minigb_apu hang) |
-| **Sega SG-1000** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti |
-| **ColecoVision** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti (BIOS a pendrive-ról) |
-| **MSX1 (C-BIOS)** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti |
-| **Commodore VIC-20** | 176 × 184 | Kényelmesen elfér a 256 pixelben | 🟡 Tervezett |
-| **Microkey Primo A-64** | 256 × 192 | 100% pixel-pontos | 🟠 Kísérleti (ROM a pendrive-ról) |
-| **HT-1080Z** | 384 × 192 → 256 × 192 | 4 pixeles karaktercellák | 🟠 Kísérleti (ROM a pendrive-ról) |
+| Menü | Gép | Programok | ROM a pendrive `/roms/` mappájában | Valódi kártyán |
+| :---: | :--- | :--- | :--- | :---: |
+| 1 | Eredeti TVC256k++ firmware | – | – | ✅ |
+| 2 / 3 | ZX Spectrum 48K / 128K | `.SNA` `.Z80` `.TAP` `.TZX` | – (beépített) | ✅ 48K |
+| 4 | Spectrum USB Commander | (mint a Spectrum) | – | ✅ |
+| 5 | Nintendo Game Boy | `.GB` `.GBC` (DMG) | – | ✅ kép és hang |
+| 6 | Microkey Primo A-64 | `.PTP` `.PRI` `.PP` | `primo.rom` | ⏳ |
+| 7 | HT-1080Z | `.CAS` `.CMD` | `ht1080z.rom`, `ht1080z_chr.rom` | ⏳ |
+| 8 | Sega SG-1000 | `.SG` | – | ✅ |
+| 9 | ColecoVision | `.COL` | `coleco.rom` | ⏳ |
+| M | MSX1 (C-BIOS) | `.ROM` `.MX1` | – (beépített C-BIOS) | ⏳ |
+| S | Sega Master System | `.SMS` | – | ⏳ |
+| G | Sega Game Gear | `.GG` | – | ⏳ |
+| J | Jupiter Ace | `.TAP` | `jupace.rom` | ⏳ |
+| A | Amstrad CPC 6128 | `.DSK` `.CDT` `.SNA` | `cpc6128.rom`, `amsdos.rom` | ⏳ |
+
+✅ = a valódi kártyán kipróbálva, ⏳ = hoszt-tesztelve, a kártyás teszt még hátravan.
+
+**Betöltés:** a futó gépben a **LOCK** nyitja meg a USB Commandert, amely csak az adott gép fájljait listázza. A Spectrum kazettáinál (`LOAD ""` / Tape Loader) és a CPC lemezeinél és kazettáinál (`RUN"név`, `|TAPE`) a firmware magától beírja a betöltő parancsot; a Primón (`LOAD`), a HT-1080Z-n (`CLOAD` / `SYSTEM`) és a Jupiter Ace-en (`LOAD név`, `0 0 BLOAD név`) a felhasználónak kell. A cartridge-ek és a snapshotok azonnal indulnak. A kazettás betöltés 8× gyorsítva fut. A gépeken mentett adat (lemez, cartridge RAM) nem kerül vissza a pendrive-ra.
 
 ---
 
 ## 🏗️ Rendszerarchitektúra
 
-A mikrokontroller két magja szigorúan elválasztott feladatokat végez:
-
-- **Core 0 — Host I/O és Videóvezérlés:**
-  - TVC bővítőbusz kiszolgálása (Z80 busz időzítések, MREQ, IORQ).
-  - 256×240 pixeles, 16 színű hardveres overlay pixelstream generálása a TVC 6.25 MHz órajeléhez és HSYNC jeléhez igazítva.
-  - TVC billentyűzetmátrix olvasása és FIFO továbbítása Core 1 felé.
-- **Core 1 — Emulációs Motor (ZX Spectrum):**
-  - Ciklusszintű Z80 CPU emuláció (3.5 MHz).
-  - Sinclair 48K ROM (16 KB) és RAM (48 KB).
-  - ULA videóátalakítás: a 256×192-es Spectrum bitmap és színattribútumok valós idejű lefordítása a TVC 16 színű palettájára.
-  - Port `$FE` kezelése (billentyűzet, beeper hang, keretszín).
-  - `.SNA` snapshot betöltő támogatás.
+- **Core 1 – TVC busz és videó:** a TVC bővítőbusz kiszolgálása GPIO megszakításból (I/O ROM, kártya-RAM, portok, billentyűmátrix), és a 256×240-es, 16 színű overlay soronkénti kiadása PIO-val és DMA-val, a TVC 6,25 MHz-es órajeléhez, VSYNC és BORDER jeleihez igazítva. Az overlay sorpuffere a Core 1 saját SCRATCH_X memóriájában van.
+- **Core 0 – emulátorok és USB:** az USB host (pico-pio-usb, pendrive), a USB Commander, az emulált gépek (képkockánként a TVC VSYNC-re), a hang (DMA gyűrűpuffer a PWM DAC-ra).
+- **Közös modulok:** Z80 mag (`src/spectrum/z80emu.c`, 1 kB-os lapozó busz: `z80bus.h`), TMS9918, SN76489, AY-3-8912, közös 128 kB-os gép-RAM, PSRAM-területek (`emu_mem.h`), ROM-betöltés a pendrive-ról (`sysrom.c`).
 
 ---
 
-## 📁 A repó struktúrája
+## 📁 A repó felépítése
 
 ```text
 256k-emulator-fw/
-├── CMakeLists.txt              # Pico SDK 2.x CMake konfiguráció
-├── pico_sdk_import.cmake       # Raspberry Pi Pico SDK import
-├── docs/                       # Részletes műszaki leírások
-│   └── ARCHITECTURE.md         # Rendszerarchitektúra és memóriatérkép
+├── CMakeLists.txt            # Pico SDK 2.x (RP2350B, copy_to_ram)
 ├── src/
-│   ├── main.c                  # Kétmagos indítás és főciklus
-│   ├── tvc-overlay.pio         # PIO videó overlay generátor
-│   ├── tvc-system.pio          # PIO buszvezérlő
-│   ├── tvc-dbushandler.pio     # PIO adatbusz kezelő
-│   ├── spectrum/               # ZX Spectrum 48K modul
-│   │   ├── z80.h / z80.c       # Hordozható, ciklushelyes Z80 CPU mag
-│   │   ├── spectrum.h / .c     # Spectrum 48K gépmodell és busz
-│   │   ├── spectrum_ula.h / .c # ULA videorenderer (256x192 -> 256x240)
-│   │   └── spectrum_rom.h      # Beágyazott Sinclair 48K ROM
-│   └── tvc_rom/                # TVC oldali Z80 indítókód
-│       ├── tvc_boot.asm        # Z80 forráskód (MOPS fejléc + billentyűzetolvasó)
-│       └── tvc_boot_rom.h      # C fejlécbe ágyazott 12 KB I/O ROM
-└── tools/
-    ├── bin2c.py                # Bináris fájlok C headerbe konvertálása
-    └── build_tvc_boot.py       # TVC boot ROM fordító és csomagoló
+│   ├── main.c                # két mag, TVC busz, overlay, hang, parancsok
+│   ├── commander.c           # USB Commander (fájlválasztó)
+│   ├── fw_select.c           # firmware-slotok (eredeti 256k++ indítása)
+│   ├── tvc-*.pio             # PIO: busz, overlay
+│   ├── tvc_rom/              # TVC oldali menü (Z80, sjasmplus) és C fejléce
+│   ├── spectrum/             # Z80 mag, Spectrum 48K/128K, ULA, kazetta (TAP/TZX)
+│   ├── gameboy.c             # Game Boy (Peanut-GB + minigb_apu)
+│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/
+│   ├── tms9918.c  sn76489.c  ay8912.c
+│   └── emu_mem.c  sysrom.c  usb_host.c
+├── lib/                      # Peanut-GB, minigb_apu, C-BIOS, FatFs, LittleFS, TinyUSB, pico-pio-usb
+├── orig-fw/                  # az eredeti TVC256k++ firmware (1. slot)
+└── tools/                    # bin2c, a két firmware összefűzése, menüteszt Ep128web-ben
 ```
 
 ---
 
-## ⌨️ TVC Billentyűzet- és Botkormány-kiosztás
+## ⌨️ ZX Spectrum billentyűzet és botkormány
 
-A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a billentyűzet) közvetlenül le vannak képezve a Spectrum és a Kempston interfészre:
-
+A TVC fizikai kezelőszervei (a beépített botkormány és a billentyűzet) közvetlenül le vannak képezve a Spectrum billentyűzetére és a Kempston interfészre:
 | TVC Fizikai Gomb / Irány | ZX Spectrum 48K Funkció | Kempston Joystick (Port $1F) |
 | :--- | :--- | :---: |
 | **A..Z, 0..9** (magyar QWERTZ) | A gombon szereplő betű (a felső sorban lévő fizikai `Z` gomb a Spectrum `Z`-t, az alsó sorban lévő `Y` az `Y`-t üti) | - |
@@ -91,7 +87,7 @@ A TVC fizikai kezelőszervei (a beépített mikrókapcsolós botkormány és a b
 | **ALT** | `SYMBOL SHIFT` | - |
 | **`,` / `.`** | `,` / `.` (`SYMBOL SHIFT + N / M`) | - |
 | **É / Á / Ű** | **Virtuális tűzgomb** (mint a botkormány tűz gombja) | Tűzgomb |
-| **LOCK** | **USB Commander** be/ki (snapshot betöltés pendrive-ról) | - |
+| **LOCK** | **USB Commander** be/ki (snapshot / kazetta betöltés pendrive-ról) | - |
 | **ALT + ESC** | Kilépés a TVC menübe | - |
 | **Beépített TVC Botkormány: Fel** | `7` | Irány: Fel |
 | **Beépített TVC Botkormány: Le** | `6` | Irány: Le |
@@ -116,7 +112,7 @@ A 128K-s Spectrum: 128 kB RAM (8 lapozható bank, 0x7FFD port), a két 128K ROM 
 Sega SG-1000 PAL időzítéssel (50 Hz, mint a TVC): Z80, TMS9918A videochip (minden mód, sprite-ok, ütközés, 5. sprite jelzés), SN76489 hangchip a 16 bites DAC-on, 1 kB RAM, legfeljebb 48 kB-os cartridge. A cartridge-et (`.SG`) a USB Commander tölti be (LOCK).
 
 - **Irányítás:** a beépített botkormány az 1., a külső (2.) botkormány a 2. kontroller; FIRE / **É** = 1. gomb, ACC / **Á** = 2. gomb; RETURN = PAUSE.
-- A TMS9918 színeit a TVC 16 színéből a legközelebbi helyettesíti.
+- A TMS9918 színeit a TVC 16 színéből a legközelebbi helyettesíti. A kép soronként készül (a kép közepén váltott regiszterek is látszanak). Az eredeti japán gépek 60 Hz-esek, itt 50 Hz-en futnak, ezért kissé lassabbak.
 
 ### 🕹️ ColecoVision (menü [9])
 
@@ -153,7 +149,7 @@ Amstrad CPC 6128: Z80 4 MHz, 128 kB RAM, Gate Array (mode 0/1/2, 27 szín), CRTC
 - **Kép:** a 320 / 640 pont széles CPC képet a firmware a 256 pontos overlay-re kicsinyíti (a mode 0 és mode 1 játékok jól néznek ki, a 80 oszlopos mode 2 szöveg nehezen olvasható); a 27 színt a TVC 16 színéből a legközelebbivel mutatja.
 - **Billentyűk:** felirat szerint; ALT = COPY, Ü = TAB, Ö = CAPS LOCK, Ó = CLR; botkormány = CPC joystick 1 és a kurzorbillentyűk, FIRE / É = tűz 1, ACC / Á = tűz 2; külső botkormány = joystick 2.
 
-### 🎮 Game Boy (menü [5], kísérleti)
+### 🎮 Game Boy (menü [5])
 
 A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
 
@@ -177,9 +173,9 @@ Microkey Primo A-64/B-64 emuláció (2,5 MHz Z80, 48 kB RAM, 256×192 fekete-feh
 
 ### 🇭🇺 HT-1080Z (menü [7])
 
-A HT-1080Z (TRS-80 Model I / System-80 kompatibilis iskolaszámítógép) emulációja: 1,77 MHz Z80, Level II BASIC, 48 kB RAM, 64×16 szöveg 2×3-as blokkgrafikával. A ROM-okat a pendrive `/roms` mappájából tölti: `ht1080z.rom` (14 kB: 3001+3002+3003+z13 egymás után) és opcionálisan `ht1080z_chr.rom` (2 kB karaktergenerátor; nélküle a Spectrum betűkészlete látszik).
+A HT-1080Z (TRS-80 Model I / System-80 kompatibilis iskolaszámítógép) emulációja: 1,77 MHz Z80, Level II BASIC, 48 kB RAM, 64×16 szöveg 2×3-as blokkgrafikával. A ROM-okat a pendrive `/roms` mappájából tölti: `ht1080z.rom` (14 kB: 12 kB BASIC + 2 kB bővítő EPROM egymás után) és opcionálisan `ht1080z_chr.rom` (2 kB karaktergenerátor; nélküle a 32 oszlopos módban a Spectrum betűkészlete látszik).
 
-- **Kép:** a 384 pixel széles képet 4 pixeles karaktercellákkal mutatja (64 oszlop = 256 pixel; a betűk középső két oszlopa összeolvad), 32 oszlopos módban 8 pixeles cellákkal.
+- **Kép:** a 384 pont széles kép 64 oszlopos módban 4 pontos karaktercellákba kerül (64 oszlop = 256 pont). Ebbe az eredeti 5 pont széles betűk nem férnek el olvashatóan, ezért a firmware saját 3×5-ös betűkészlettel (kétszeres magassággal) rajzol; a blokkgrafika és a 32 oszlopos mód az eredeti karaktergenerátort használja.
 - **Programok:** LOCK → USB Commander (HT-1080Z mód). `.CAS` szalagkép: a HT-n `CLOAD` (BASIC) vagy `SYSTEM` (gépi kód) – a szalag a kazettamotorral indul és áll, gyorsítva (8×). `.CMD` fájl: azonnal betöltődik és elindul.
 - **Billentyűk:** felirat szerint; DEL = ←, ESC = BREAK, CTRL = CLEAR; a botkormány a nyilakat adja, a tűz a SPACE-t.
 
@@ -188,7 +184,7 @@ A HT-1080Z (TRS-80 Model I / System-80 kompatibilis iskolaszámítógép) emulá
 ## ⚙️ Fordítás (Build)
 
 ### 1. Automatikus felhőbeli fordítás (GitHub Actions)
-A tároló tartalmaz egy dedikált `.github/workflows/build.yml` munkafolyamatot. Minden `push` eseménykor a GitHub Actions szerver automatikusan előállítja a legfrissebb `256k-emulator-fw.uf2` fájlt, amely a **GitHub Actions -> Artifacts** menüpontból egyetlen kattintással letölthető!
+A tároló tartalmaz egy dedikált `.github/workflows/build.yml` munkafolyamatot. Minden `push` után a GitHub Actions lefordítja a firmware-t; a `256k-multi-fw-vX.Y.Z.uf2` a **GitHub Actions → Artifacts** alól tölthető le.
 
 ### 2. Helyi fordítás (Local Build)
 A projekt a hivatalos **Raspberry Pi Pico SDK 2.x**-et használja (`RP2350` célprocesszorral).
@@ -216,7 +212,7 @@ A fordítás kimenetei:
 
 A TVC BASIC-ből az `EXT n` paranccsal jön elő a menü (`n` = a kártya foglalatának sorszáma, jobbról balra 0–3).
 
-A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépni, **ENTER, tűzgomb vagy SPACE** indítja a kijelölt pontot (sárga sáv). Gyorsgombok:
+A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépni, **RETURN, tűzgomb vagy SPACE** indítja a kijelölt pontot (sárga sáv). Bármelyik gépből **ALT + ESC** lép vissza a menübe. Gyorsgombok:
 
 | Gomb | Menüpont |
 |---|---|
@@ -260,6 +256,9 @@ A menü első, **[1] Eredeti 256k++ firmware** pontja (megerősítés: `I`) újr
 ## 📜 Licenc
 
 GPL-3.0 Licenc.
-A Sinclair ZX Spectrum 48K és 128K ROM-ok az Amstrad engedélyével terjeszthetők.
-A C-BIOS (MSX) a saját BSD jellegű licence alatt áll: lásd [lib/cbios/LICENSE](lib/cbios/LICENSE).
-A TVC busz és PIO kódok a [dikdom/tvc256kplusplus](https://github.com/dikdom/tvc256kplusplus) projektből származnak.
+
+- A Sinclair ZX Spectrum 48K és 128K ROM-ok az Amstrad engedélyével terjeszthetők, ezért be vannak építve.
+- A C-BIOS (MSX) a saját BSD jellegű licence alatt áll: [lib/cbios/LICENSE](lib/cbios/LICENSE).
+- [Peanut-GB](https://github.com/deltabeard/Peanut-GB) és minigb_apu (Game Boy): MIT licenc.
+- A többi gép ROM-ját a firmware nem tartalmazza; ezeket a felhasználónak kell a pendrive-ra tennie.
+- A TVC busz és PIO kódok a [dikdom/tvc256kplusplus](https://github.com/dikdom/tvc256kplusplus) projektből származnak.
