@@ -60,6 +60,7 @@ add_executable(256k-emulator-fw
     src/coleco/coleco.c
     src/msx/msx.c
     src/sysrom.c
+    src/cartsave.c
     src/primo/primo.c
     src/ht1080z/ht1080z.c
     orig-fw/tvc256kpp/psram.c
@@ -68,7 +69,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.17.12")
+pico_set_program_version(256k-emulator-fw "0.18.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 

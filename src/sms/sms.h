@@ -19,6 +19,8 @@
 
 const char *sms_start(bool game_gear, uint8_t *fb0, uint8_t *fb1); // the loaded cartridge
 const char *sms_load_cart(const uint8_t *rom, size_t size, bool game_gear); // rom must stay valid
+void sms_eject(void);
+uint8_t *sms_battery_ram(size_t *size);   // cartridge RAM (see cartsave.h)
 void sms_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matrix);
 
 #endif // SMS_H

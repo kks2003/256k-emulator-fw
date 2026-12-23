@@ -25,7 +25,8 @@ int emu_machine_ram_owner(void);
 //   5 MB .. 6 MB   system ROMs of the current machine (e.g. Amstrad CPC)
 //   6 MB .. 6.5 MB tape image of the current machine (Primo .ptp, TRS-80 .cas)
 //   6.5 MB .. 7 MB file load area (snapshots, programs read from the pendrive)
-//   7 MB .. 8 MB   Game Boy cartridge RAM
+//   7 MB .. +128 kB  Game Boy cartridge RAM
+//   7.25 MB .. 7.5 MB  file list of the USB Commander
 #define EMU_PSRAM_GB_ROM       0x000000u
 #define EMU_PSRAM_GB_ROM_MAX   (5u << 20)
 #define EMU_PSRAM_SYSROM       (5u << 20)
@@ -36,6 +37,8 @@ int emu_machine_ram_owner(void);
 #define EMU_PSRAM_FILE_MAX     (512u << 10)
 #define EMU_PSRAM_GB_CART_RAM  (7u << 20)
 #define EMU_PSRAM_GB_CART_MAX  (128u << 10)
+#define EMU_PSRAM_DIR          ((7u << 20) + (256u << 10))
+#define EMU_PSRAM_DIR_MAX      (256u << 10)
 
 bool emu_psram_init(void);   // once at boot, on Core 0, after the clock is set
 bool emu_psram_ok(void);

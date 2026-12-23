@@ -15,6 +15,7 @@
 #include "version.h"
 #include "usb_host.h"
 #include "commander.h"
+#include "cartsave.h"
 #include "fw_select.h"
 #include "gameboy.h"
 #include "primo/primo.h"
@@ -528,6 +529,7 @@ static void process_emu_command(void) {
     uint8_t cmd = pending_emu_cmd;
     if (cmd == EMU_CMD_NONE) return;
     pending_emu_cmd = EMU_CMD_NONE;
+    cartsave_flush();       // battery RAM of the machine that is left
 
     switch (cmd) {
         case 0: // Stop
@@ -670,6 +672,7 @@ static void check_tvc_reset(void) {
             stop_audio();
             spectrum_reset(&spectrum);
             memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
+            cartsave_flush();
         }
     } else {
         reset_pressed_latched = false;
@@ -791,6 +794,8 @@ int main(void) {
         core0_stage = STAGE_COMMAND;
         check_tvc_reset();
         process_emu_command();
+        core0_stage = STAGE_USB;
+        cartsave_poll();
 
         if (emu_running) {
             // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host

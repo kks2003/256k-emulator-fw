@@ -2,6 +2,7 @@
 #define COMMANDER_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "spectrum.h"
 
@@ -10,6 +11,9 @@ extern "C" {
 #endif
 
 void commander_init(void);
+// 4 kB RAM buffer for copying between the pendrive and PSRAM (Core 0 only; its
+// contents are lost at the next file operation)
+uint8_t *commander_bounce_buffer(size_t *size);
 bool commander_is_active(void);
 void commander_open(void);
 void commander_close(void);

@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.17.12`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.18.0`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -39,7 +39,9 @@ A TVC ebben a felállásban „retro terminálként” működik:
 
 ✅ = a valódi kártyán kipróbálva, ⏳ = hoszt-tesztelve, a kártyás teszt még hátravan.
 
-**Betöltés:** a futó gépben a **LOCK** nyitja meg a USB Commandert, amely csak az adott gép fájljait listázza. A Spectrum kazettáinál (`LOAD ""` / Tape Loader) és a CPC lemezeinél és kazettáinál (`RUN"név`, `|TAPE`) a firmware magától beírja a betöltő parancsot; a Primón (`LOAD`), a HT-1080Z-n (`CLOAD` / `SYSTEM`) és a Jupiter Ace-en (`LOAD név`, `0 0 BLOAD név`) a felhasználónak kell. A cartridge-ek és a snapshotok azonnal indulnak. A kazettás betöltés 8× gyorsítva fut. A gépeken mentett adat (lemez, cartridge RAM) nem kerül vissza a pendrive-ra.
+**Betöltés:** a futó gépben a **LOCK** nyitja meg a USB Commandert, amely csak az adott gép fájljait listázza. A Spectrum kazettáinál (`LOAD ""` / Tape Loader) és a CPC lemezeinél és kazettáinál (`RUN"név`, `|TAPE`) a firmware magától beírja a betöltő parancsot; a Primón (`LOAD`), a HT-1080Z-n (`CLOAD` / `SYSTEM`) és a Jupiter Ace-en (`LOAD név`, `0 0 BLOAD név`) a felhasználónak kell. A cartridge-ek és a snapshotok azonnal indulnak. A kazettás betöltés 8× gyorsítva fut. A CPC lemezre írt adat nem kerül vissza a pendrive-ra.
+
+**Játékmentés (Game Boy, Master System, Game Gear):** az elemes memóriájú cartridge-ek mentése a ROM mellé kerül, azonos névvel, `.sav` kiterjesztéssel (`Játék.gb` → `Játék.sav`), és a játék következő betöltésekor magától visszatöltődik. A firmware kb. 2–4 másodperccel azután ír, hogy a játék befejezte a mentést, valamint LOCK, ALT + ESC és RESET esetén; kikapcsolás előtt ezt várd meg. Az új mentés előbb `.sv~` néven készül el, így írás közbeni áramszünetnél a régi megmarad. Részletek: [`src/cartsave.h`](src/cartsave.h).
 
 ---
 
@@ -59,6 +61,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 ├── src/
 │   ├── main.c                # két mag, TVC busz, overlay, hang, parancsok
 │   ├── commander.c           # USB Commander (fájlválasztó)
+│   ├── cartsave.c            # játékmentés (.sav) a pendrive-ra
 │   ├── fw_select.c           # firmware-slotok (eredeti 256k++ indítása)
 │   ├── tvc-*.pio             # PIO: busz, overlay
 │   ├── tvc_rom/              # TVC oldali menü (Z80, sjasmplus) és C fejléce
@@ -95,7 +98,7 @@ A TVC fizikai kezelőszervei (a beépített botkormány és a billentyűzet) kö
 | **Beépített TVC Botkormány: Jobbra** | `8` | Irány: Jobbra |
 | **Beépített TVC Botkormány: Tűz** (benyomás) | `SPACE` és `0` | Tűzgomb |
 
-**USB Commander:** a fájlok ábécérendben, elöl a mappák; a név mellett külön oszlopban a kiterjesztés (mappánál `DIR`), alul a pozíció (pl. `8/57`) és a betölthető típusok. FEL/LE lép, BAL/JOBB lapoz, RETURN / tűz / SPACE betölt vagy mappába lép, ESC / LOCK vissza. Az ékezetes fájlneveket (á é í ó ö ő ú ü ű) is helyesen mutatja és megnyitja (UTF-8 fájlnevek).
+**USB Commander:** a fájlok ábécérendben, elöl a mappák; a név mellett külön oszlopban a kiterjesztés (mappánál `DIR`), alul a pozíció (pl. `8/57`) és a betölthető típusok. FEL/LE lép, BAL/JOBB lapoz, RETURN / tűz / SPACE betölt vagy mappába lép, ESC / LOCK vissza. Egy mappából legfeljebb 2000 bejegyzést mutat, és újranyitáskor a legutóbb betöltött fájlon áll. Az ékezetes fájlneveket (á é í ó ö ő ú ü ű) is helyesen mutatja és megnyitja (UTF-8 fájlnevek).
 
 A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×8 mátrix) és a MAME `tvc.cpp` alapján van beállítva.
 
@@ -129,7 +132,7 @@ Európai (50 Hz-es) MSX1 a szabad **C-BIOS** 0.29a rendszerrel (BSD jellegű lic
 
 ### 🕹️ Sega Master System / Game Gear (menü [S] / [G])
 
-Sega Master System (európai, PAL 50 Hz) és Game Gear: Z80, „mode 4” VDP (4 bites csempék, 64 sprite, görgetés, sor-megszakítás), SN76489 hang a Sega-féle zajgenerátorral, 8 kB RAM, Sega bankváltó (legfeljebb 32 kB cartridge RAM, mentés nélkül) és Codemasters bankváltó. BIOS nem kell. A cartridge-et (`.SMS` / `.GG`, legfeljebb 512 kB) a USB Commander tölti be (LOCK), a PSRAM-ban marad.
+Sega Master System (európai, PAL 50 Hz) és Game Gear: Z80, „mode 4” VDP (4 bites csempék, 64 sprite, görgetés, sor-megszakítás), SN76489 hang a Sega-féle zajgenerátorral, 8 kB RAM, Sega bankváltó (legfeljebb 32 kB cartridge RAM, `.sav` mentéssel) és Codemasters bankváltó. BIOS nem kell. A cartridge-et (`.SMS` / `.GG`, legfeljebb 512 kB) a USB Commander tölti be (LOCK), a PSRAM-ban marad.
 - A színeket (SMS: 64, Game Gear: 4096) a TVC 16 színéből a legközelebbivel mutatja. A Game Gear 160×144-es képe középen van.
 - **Irányítás:** botkormány (beépített / külső 2) = 1. / 2. kontroller, FIRE / É = 1. gomb, ACC / Á = 2. gomb, RETURN = PAUSE (SMS) / START (Game Gear), LOCK = cartridge választó.
 - A régi SG-1000 játékok (TMS9918 módok) az SG-1000 emulátoron futnak (menü [8]).
@@ -151,7 +154,7 @@ Amstrad CPC 6128: Z80 4 MHz, 128 kB RAM, Gate Array (mode 0/1/2, 27 szín), CRTC
 
 ### 🎮 Game Boy (menü [5])
 
-A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
+A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Az elemes cartridge-ek mentése `.sav` fájlba kerül a ROM mellé.
 
 | TVC | Game Boy |
 | :--- | :--- |
