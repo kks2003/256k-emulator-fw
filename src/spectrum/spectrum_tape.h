@@ -17,6 +17,8 @@
 
 const char *zxtape_insert(const uint8_t *data, size_t size, bool tzx);
 void zxtape_eject(void);
+// Silence before the first block (T-states); call right after zxtape_insert()
+void zxtape_lead_in(uint32_t t);
 bool zxtape_loaded(void);
 bool zxtape_finished(void);
 

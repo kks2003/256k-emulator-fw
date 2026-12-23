@@ -85,6 +85,10 @@ static void __no_inline_not_in_flash_func(send_pre)(pio_port_t *pp) {
   pio_sm_set_enabled(pp->pio_usb_rx, pp->sm_eop, true);
 }
 
+// A packet takes at most ~0.5 ms (low speed). Without a limit a stuck
+// transmitter stopped the core for good: this runs with interrupts disabled.
+#define TX_TIMEOUT_US 2000
+
 void __not_in_flash_func(pio_usb_bus_usb_transfer)(pio_port_t *pp,
                                               uint8_t *data, uint16_t len) {
   if (pp->need_pre) {
@@ -96,8 +100,16 @@ void __not_in_flash_func(pio_usb_bus_usb_transfer)(pio_port_t *pp,
   dma_channel_transfer_from_buffer_now(pp->tx_ch, data, len);
 
   io_ro_32 *pc = &pp->pio_usb_tx->sm[pp->sm_tx].addr;
+  uint32_t const tx_start = get_time_us_32();
   while ((pp->pio_usb_tx->irq & IRQ_TX_ALL_MASK) == 0) {
-    continue;
+    if (get_time_us_32() - tx_start > TX_TIMEOUT_US) {
+      // give up: the transaction fails and is retried in the next frame
+      dma_channel_abort(pp->tx_ch);
+      pio_sm_clear_fifos(pp->pio_usb_tx, pp->sm_tx);
+      pio_sm_exec(pp->pio_usb_tx, pp->sm_tx, pp->tx_reset_instr);
+      restore_interrupts(save);
+      return;
+    }
   }
 
   pp->pio_usb_tx->irq = IRQ_TX_ALL_MASK; // clear complete flag
@@ -109,13 +121,13 @@ void __not_in_flash_func(pio_usb_bus_usb_transfer)(pio_port_t *pp,
     // for(int i=0; i<102; i++)
     //   __nop();
     while (*pc <= PIO_USB_TX_ENCODED_DATA_COMP) {
-      continue;
+      if (get_time_us_32() - tx_start > TX_TIMEOUT_US) break;
     }
   } else {
     // for(int i=0; i<11; i++)
     //   __nop();
     while (*pc < PIO_USB_TX_ENCODED_DATA_COMP) {
-      continue;
+      if (get_time_us_32() - tx_start > TX_TIMEOUT_US) break;
     }
   }
   restore_interrupts(save);

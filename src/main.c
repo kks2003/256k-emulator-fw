@@ -324,8 +324,65 @@ static void prepare_for_start_gfx_pio(void) {
     pio_sm_put_blocking(pio0, 0, 0x19750605); // Satisfies initial 'out NULL, 32'
 }
 
+
+// Core 0 stopped (no heartbeat for ~4 s) while the overlay is on: the picture
+// would stay black without a word. Core 1 writes a line over it: the step
+// Core 0 was at (core0_stage) and, after a CPU fault, the fault address.
+// Core 0 does not touch the framebuffer any more, so there is no conflict.
+#define STALL_FRAMES 200
+enum {
+    STAGE_START = 0x01, STAGE_WAIT_RESET = 0x02, STAGE_USB_INIT = 0x03, STAGE_PSRAM = 0x04,
+    STAGE_IDLE = 0x10, STAGE_COMMAND = 0x11, STAGE_USB = 0x12, STAGE_AUDIO = 0x13,
+    STAGE_COMMANDER = 0x14, STAGE_RENDER = 0x15, STAGE_EMULATOR = 0x16
+};
+static volatile uint8_t core0_stage = STAGE_START;
+static volatile uint32_t fault_pc = 0;
+
+static void __not_in_flash_func(stall_char)(uint8_t *fb, int col, uint8_t c) {
+    // 3x5 glyphs, 15 bits each: 0-9 A-F, then H (16), I (17), space (18)
+    static const uint16_t glyphs[19] = {
+        0x7B6F, 0x2C97, 0x73E7, 0x73CF, 0x5BC9, 0x79CF, 0x79EF, 0x7249, 0x7BEF, 0x7BCF,
+        0x7BED, 0x6BAE, 0x7927, 0x6B6E, 0x79A7, 0x79A4, 0x5BED, 0x7497, 0x0000
+    };
+    uint16_t g = glyphs[c < 19 ? c : 18];
+    for (int y = 0; y < 14; y++) {              // 2x size, one row of margin
+        uint8_t *dst = &fb[(112 + y) * 128 + 8 + col * 4];
+        int row = (y >= 2 && y < 12) ? (y - 2) / 2 : -1;
+        for (int x = 0; x < 4; x++) {           // one byte = 2 pixels
+            bool on = row >= 0 && x < 3 && (g & (0x4000u >> (row * 3 + x)));
+            dst[x] = on ? 0xFF : 0x44;          // white on red
+        }
+    }
+}
+
+static void __not_in_flash_func(draw_core0_stall)(uint8_t *fb) {
+    int col = 0;
+    static const uint8_t label[5] = { 16, 17, 0xB, 0xA, 18 };   // "HIBA "
+    for (int i = 0; i < 5; i++) stall_char(fb, col++, label[i]);
+    uint8_t stage = core0_stage;
+    stall_char(fb, col++, stage >> 4);
+    stall_char(fb, col++, stage & 15);
+    uint32_t pc = fault_pc;
+    if (pc) {
+        stall_char(fb, col++, 18);
+        for (int s = 28; s >= 0; s -= 4) stall_char(fb, col++, (pc >> s) & 15);
+    }
+}
+
+// CPU fault: keep the address of the faulting instruction for the message.
+static void __not_in_flash_func(__attribute__((used)) fault_record)(uint32_t *frame) {
+    fault_pc = frame[6];
+    while (1) tight_loop_contents();
+}
+
+void __attribute__((naked)) __not_in_flash_func(isr_hardfault)(void) {
+    __asm volatile("tst lr, #4\n ite eq\n mrseq r0, msp\n mrsne r0, psp\n b fault_record\n");
+}
+
 void core1_video_entry(void) {
     bool overlay_active = false;
+    uint32_t last_heartbeat = 0;
+    uint32_t still_frames = 0;
 
     // TVC bus handling lives on Core 1, next to the video loop (same split as
     // the original TVC256k++ firmware). Core 0 runs USB (pico-pio-usb), which
@@ -348,6 +405,7 @@ void core1_video_entry(void) {
                 gpio_put(PIN_EXTC, 1);
                 overlay_active = false;
             }
+            still_frames = 0;
             sleep_ms(1);
             continue;
         }
@@ -367,6 +425,13 @@ void core1_video_entry(void) {
         // Display current front buffer
         uint8_t disp_idx = fb_display_idx;
         const uint8_t *fb = tvc_overlay_fb[disp_idx];
+
+        if (core0_heartbeat != last_heartbeat) {
+            last_heartbeat = core0_heartbeat;
+            still_frames = 0;
+        } else if (++still_frames == STALL_FRAMES) {
+            draw_core0_stall(tvc_overlay_fb[disp_idx]);
+        }
 
         // 2. Line 0: Pre-render and arm DMA BEFORE active BORDER begins
         const uint8_t *src0 = &fb[0];
@@ -694,6 +759,7 @@ int main(void) {
     // 9. Launch Video Engine on Core 1
     multicore_launch_core1(core1_video_entry);
 
+    core0_stage = STAGE_WAIT_RESET;
     // Wait for TVC power-on reset line to be released (HIGH) and settle
     while (gpio_get(PIN_RESET) == 0) {
         tight_loop_contents();
@@ -702,21 +768,28 @@ int main(void) {
 
     // USB host is started once, here on Core 0 (its SOF timer and all USB
     // traffic stay on this core, away from the TVC bus IRQ on Core 1).
+    core0_stage = STAGE_USB_INIT;
     init_usb_host();
 
     // 8 MB PSRAM (Game Boy ROMs). Core 1 serves the TVC bus meanwhile; it runs
     // from RAM, so the QMI direct-mode setup of the PSRAM does not disturb it.
+    core0_stage = STAGE_PSRAM;
     gameboy_init_hw();
 
     // 10. Core 0 Main Loop: Spectrum Emulation Engine
     while (1) {
+        core0_heartbeat++;
+        core0_stage = STAGE_COMMAND;
         check_tvc_reset();
         process_emu_command();
 
         if (emu_running) {
             // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host
             while (!core0_vsync_trigger && emu_running) {
+                core0_heartbeat++;
+                core0_stage = STAGE_USB;
                 usb_host_poll();
+                core0_stage = STAGE_COMMAND;
                 check_tvc_reset();
                 process_emu_command();
                 tight_loop_contents();
@@ -725,6 +798,7 @@ int main(void) {
 
             if (!emu_running) continue;
 
+            core0_stage = STAGE_AUDIO;
             // Queue the audio rendered during the previous frame (continuous playback)
             audio_ring_push(audio_buffers[audio_play_buf_idx]);
 
@@ -737,12 +811,15 @@ int main(void) {
             spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
 
             if (emu_kind == EMU_KIND_GAMEBOY) {
+                core0_stage = STAGE_USB;
                 usb_host_poll();
                 uint8_t *fb = tvc_overlay_fb[fb_render_idx];
                 bool was_commander = commander_is_active();
                 if (was_commander) {
                     fill_silence(audio_buffers[audio_render_buf_idx]);
+                    core0_stage = STAGE_COMMANDER;
                     commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
+                    core0_stage = STAGE_RENDER;
                     if (commander_is_active()) {
                         commander_render(fb);
                     } else {
@@ -751,6 +828,7 @@ int main(void) {
                         gameboy_draw_border(tvc_overlay_fb[1]);
                     }
                 } else {
+                    core0_stage = STAGE_EMULATOR;
                     gameboy_run_tvc_frame(fb, audio_buffers[audio_render_buf_idx],
                                           (const uint8_t *)tvc_kbd_matrix);
                 }
@@ -763,12 +841,16 @@ int main(void) {
             }
 
             // Service USB Host tasks
+            core0_stage = STAGE_USB;
             usb_host_poll();
+            core0_stage = STAGE_EMULATOR;
 
             if (commander_is_active()) {
                 // USB Commander active: update UI and render over display
                 fill_silence(audio_buffers[audio_render_buf_idx]);
+                core0_stage = STAGE_COMMANDER;
                 commander_update(&spectrum, (const uint8_t *)tvc_kbd_matrix);
+                core0_stage = STAGE_RENDER;
                 if (commander_is_active()) {
                     commander_render(tvc_overlay_fb[fb_render_idx]);
                 } else if (emu_kind == EMU_KIND_PRIMO || emu_kind == EMU_KIND_HT1080Z ||
@@ -826,6 +908,7 @@ int main(void) {
             // Idle loop while TVC is in native mode / boot menu.
             // The TVC bus is served by Core 1, so USB can be polled freely
             // here (keeps the pendrive enumerated and mounted).
+            core0_stage = STAGE_IDLE;
             usb_host_poll();
         }
     }

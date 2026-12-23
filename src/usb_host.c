@@ -39,6 +39,7 @@ int usb_printf(const char *fmt, ...) {
 }
 
 static bool usb_host_initialized = false;
+volatile uint32_t core0_heartbeat = 0;
 
 void init_usb_host(void) {
     if (usb_host_initialized) return;
@@ -76,7 +77,19 @@ void usb_host_poll(void) {
 }
 
 void main_loop_task(void) {
+    core0_heartbeat++;
     tuh_task();
+}
+
+// A transfer on the pendrive that does not finish: give up instead of waiting
+// for ever (Core 0 stood still, every emulator stayed black until power-off).
+// The drive is enumerated again, then the Commander finds it as a new one.
+#define USB_TRANSFER_TIMEOUT_MS 3000
+bool msc_fat_give_up_cb(uint32_t elapsed_ms) {
+    if (!usb_msc_mounted) return true;      // unplugged meanwhile
+    if (elapsed_ms < USB_TRANSFER_TIMEOUT_MS) return false;
+    pio_usb_host_port_reconnect(0);
+    return true;
 }
 
 bool usb_is_drive_mounted(void) {

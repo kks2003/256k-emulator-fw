@@ -258,6 +258,29 @@ static bool __no_inline_not_in_flash_func(connection_check)(root_port_t *port) {
   return true;
 }
 
+// Drop the device on a root port as if it had been unplugged: the queued
+// transfers fail, the stack closes the device, and the next frame finds the
+// (still plugged in) device again: bus reset and new enumeration.
+// Must be called on the core that runs the SOF timer.
+void __no_inline_not_in_flash_func(pio_usb_host_port_reconnect)(uint8_t root_idx) {
+  root_port_t *root = PIO_USB_ROOT_PORT(root_idx);
+  uint32_t save = save_and_disable_interrupts();
+  if (root->initialized && root->connected) {
+    root->connected = false;
+    root->suspended = true;
+    for (int ep_idx = 0; ep_idx < PIO_USB_EP_POOL_CNT; ep_idx++) {
+      endpoint_t *ep = PIO_USB_ENDPOINT(ep_idx);
+      if ((ep->root_idx == root_idx) && ep->size && ep->has_transfer) {
+        pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_ERROR_BITS);
+      }
+    }
+    root->ints |= PIO_USB_INTS_DISCONNECT_BITS;
+    // report it now: the next frame may already report the new connection
+    pio_usb_host_irq_handler(root_idx);
+  }
+  restore_interrupts(save);
+}
+
 //--------------------------------------------------------------------+
 // SOF
 //--------------------------------------------------------------------+

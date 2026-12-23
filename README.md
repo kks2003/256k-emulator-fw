@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.17.7`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.17.10`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -249,7 +249,7 @@ A `256k-multi-fw.uf2` a flash első 1 MB-jába két firmware-t ír; a meglévő 
 | 0 | `0x10000000` | multi-emulátor (bekapcsoláskor ez indul) |
 | 1 | `0x10080000` | eredeti TVC256k++ firmware v0.25 ([dikdom/tvc256kplusplus](https://github.com/dikdom/tvc256kplusplus)) |
 
-A menü első, **[1] Eredeti 256k++ firmware** pontja (megerősítés: `I`) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: **a TVC ki- és bekapcsolásával**. Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
+A menü első, **[1] Eredeti 256k++ firmware** pontja (megerősítés: `I`) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: **tartsd nyomva a TVC RESET gombját kb. 4 másodpercig** (vagy kapcsold ki-be a gépet). Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
 
 ---
 

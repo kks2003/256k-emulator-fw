@@ -166,9 +166,12 @@ pio_usb_bus_get_line_state(root_port_t *root) {
 }
 
 static __always_inline void pio_usb_bus_start_receive(const pio_port_t *pp) {
-  pp->pio_usb_rx->irq = IRQ_RX_ALL_MASK;
-  while ((pp->pio_usb_rx->irq & IRQ_RX_ALL_MASK) != 0) {
-    continue;
+  // Clear again in the loop: an edge on the bus right after the first clear
+  // sets the flag again, and waiting without clearing it never ended (with
+  // interrupts disabled). Bounded: a flag set by real traffic is no error.
+  for (int i = 0; i < 16; i++) {
+    pp->pio_usb_rx->irq = IRQ_RX_ALL_MASK;
+    if ((pp->pio_usb_rx->irq & IRQ_RX_ALL_MASK) == 0) break;
   }
 }
 

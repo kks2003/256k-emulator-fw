@@ -38,7 +38,12 @@ menüjéből lehet köztük váltani (lásd `src/fw_select.h`):
   eredeti kártya működik (`EXT n` CLI, 256k RAM, flash drive, stb.).
 - Az eredeti firmware a TVC dupla RESET-jére újraindítja a kártyát – ilyenkor is
   az eredeti marad.
-- **Vissza a multi-emulátorra: a TVC ki- és bekapcsolásával.**
+- **Vissza a multi-emulátorra: a RESET gomb kb. 4 másodperces nyomva tartásával**
+  (3 másodperc után vált a kártya, a TVC pedig hidegindítást csinál), vagy a TVC
+  ki- és bekapcsolásával.
+- Ehhez az eredeti kódban a `reset_handler()` (`tvc-graphics.c`) és a
+  `main_graphics()` (`TVC-IO-main-gfx.c`) a `return_to_menu_if_reset_held()`
+  függvényt hívja; ez az egyetlen működésbeli eltérés.
 
 ## Flash-elés
 

@@ -247,8 +247,10 @@ static int guess_mapper(const uint8_t *r, uint32_t size) {
 }
 
 const char *msx_load_cart(const uint8_t *rom, size_t size) {
+    cart = NULL;                                             // its PSRAM area was overwritten
+    cart_mapper = MAP_NONE;
     if (size < 0x2000 || size > MSX_CART_MAX) return "Hibás méretű ROM (8k-512k)";
-    if (size & 0x1FFF) return "A ROM mérete nem 8k többszöröse";
+    if (size & 0x1FFF) return "Méret: nem 8k többszöröse";
     cart = rom;
     cart_size = (uint32_t)size;
     if (size <= 0x10000) {
@@ -270,6 +272,10 @@ const char *msx_load_cart(const uint8_t *rom, size_t size) {
 const char *msx_start(uint8_t *fb0, uint8_t *fb1) {
     ready = false;
     uint8_t *ram = emu_machine_ram();
+    if (emu_machine_ram_owner() != EMU_OWNER_MSX) {          // another machine ran meanwhile: its
+        cart = NULL;                                         // files may have replaced the cartridge
+        cart_mapper = MAP_NONE;
+    }
     emu_machine_ram_claim(EMU_OWNER_MSX);
     memset(&msx, 0, sizeof(msx));
     memset(ram + MSX_RAM_OFF, 0, 0x10000);

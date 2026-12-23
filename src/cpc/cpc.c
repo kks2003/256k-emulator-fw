@@ -424,6 +424,7 @@ static const char *const amsdos_names[] = { "amsdos.rom", "cpcados.rom", NULL };
 
 static void reset_machine(void) {
     uint8_t *ram = emu_machine_ram();
+    zxtape_eject();                                      // the tape time starts again
     fdc_t fdc = cpc.fdc;                                 // the disk stays in the drive
     memset(&cpc, 0, sizeof(cpc));
     cpc.fdc = fdc;
@@ -532,6 +533,9 @@ const char *cpc_insert_tape(const uint8_t *cdt, size_t size) {
     cpc.fdc.image = NULL;                       // same PSRAM area as the disk image
     err = zxtape_insert(cdt, size, true);
     if (err) return err;
+    // the CPC waits ~2 s for the motor before it listens: a tape that starts
+    // with its pilot tone at once would be missed
+    zxtape_lead_in(3 * 3500000u);
     // the 6128 loads from disc by default: |TAPE, RUN", then a key for
     // "Press PLAY then any key"
     strcpy(autotype, "|TAPE\nRUN\"\n~ ");
@@ -570,7 +574,7 @@ const char *cpc_load_sna(const uint8_t *s, size_t size) {
         cpc.palette[i] = s[0x2F + i] & 0x1F;
         cpc.tvc_pen[i] = hw_to_tvc[cpc.palette[i]];
     }
-    cpc.pen = s[0x2E] & 0x1F;
+    cpc.pen = (s[0x2E] & 0x10) ? 16 : (s[0x2E] & 0x0F);
     cpc.mode = cpc.mode_next = s[0x40] & 3;
     cpc.rom_cfg = s[0x40] & 0x0C;
     cpc.ram_cfg = s[0x41] & 7;

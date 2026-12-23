@@ -41,6 +41,7 @@
 #include "diskio_usb.h"		/* Declarations of disk functions */
 #include "tusb.h"
 #include "lfs.h"
+#include "pico/time.h"
 // #include "pico/mutex.h"
 
 #define DRIVE_DSK CFG_TUH_DEVICE_MAX
@@ -107,7 +108,7 @@ uint8_t msc_unmap_pdrv(uint8_t daddr)
     if (pdrv < FF_VOLUMES)
     {
         available_pdrv_bitmap |= (1 << pdrv); // set the available drive bit
-        pdrv_to_daddr_map[daddr] = 0;
+        pdrv_to_daddr_map[pdrv] = 0;
     }
     return pdrv;
 }
@@ -166,11 +167,26 @@ msc_fat_xfer_status_t msc_fat_get_xfer_status()
     return res;
 }
 
+// Called while a transfer is in progress; returning true gives it up. TinyUSB
+// does not call the completion callback when the command or data stage fails
+// or when the drive disappears, so without this the wait never ends.
+__attribute__((weak)) bool msc_fat_give_up_cb(uint32_t elapsed_ms)
+{
+    (void)elapsed_ms;
+    return false;
+}
+
 void msc_fat_wait_transfer_complete()
 {
+    uint32_t start = to_ms_since_boot(get_absolute_time());
     while (msc_fat_get_xfer_status() == MSC_FAT_IN_PROGRESS)
     {
         main_loop_task();
+        if (msc_fat_get_xfer_status() == MSC_FAT_IN_PROGRESS &&
+            msc_fat_give_up_cb(to_ms_since_boot(get_absolute_time()) - start))
+        {
+            msc_fat_set_status(MSC_FAT_ERROR);
+        }
     }
 }
 
@@ -304,11 +320,12 @@ DRESULT disk_read(
         }
         else
         {
-            assert(msc_fat_get_xfer_status() == MSC_FAT_COMPLETE);
+            // (the previous transfer may have failed: that is no reason to stop)
             uint8_t dev_addr = msc_pdrv_to_daddr(pdrv);
             msc_fat_set_status(MSC_FAT_IN_PROGRESS);
             if (!tuh_msc_read10(dev_addr, 0, buff, sector, count, msc_fat_complete_cb, 0))
             {
+                msc_fat_set_status(MSC_FAT_ERROR);
                 device_res = RES_ERROR;
             }
             else
@@ -388,11 +405,12 @@ DRESULT disk_write(
         }
         else
         {
-            assert(msc_fat_get_xfer_status() == MSC_FAT_COMPLETE);
+            // (the previous transfer may have failed: that is no reason to stop)
             uint8_t dev_addr = msc_pdrv_to_daddr(pdrv);
             msc_fat_set_status(MSC_FAT_IN_PROGRESS);
             if (!tuh_msc_write10(dev_addr, 0, buff, sector, count, msc_fat_complete_cb, 0))
             {
+                msc_fat_set_status(MSC_FAT_ERROR);
                 res = RES_ERROR;
             }
             else

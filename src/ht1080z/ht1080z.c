@@ -291,6 +291,8 @@ const char *ht1080z_start(uint8_t *fb0, uint8_t *fb1) {
     ready = false;
     memset(&ht, 0, sizeof(ht));
     ht.mem = emu_machine_ram();
+    // another machine ran meanwhile: its tape may have replaced ours in PSRAM
+    if (emu_machine_ram_owner() != EMU_OWNER_HT1080Z) tape.loaded = false;
     emu_machine_ram_claim(EMU_OWNER_HT1080Z);
     memset(ht.mem, 0, 0x10000);
 
@@ -361,6 +363,10 @@ const char *ht1080z_insert_tape(const uint8_t *cas, size_t size) {
     size_t i = 0;
     while (i < size && cas[i] == 0x00) i++;
     if (i >= size || cas[i] != 0xA5) return "Nem Level II .CAS fájl";
+    if (!ready) {                               // the ROM was missing at the start
+        const char *err = ht1080z_start(NULL, NULL);
+        if (err) return err;
+    }
     memset(&tape, 0, sizeof(tape));
     tape.data = cas;
     tape.size = (uint32_t)size;

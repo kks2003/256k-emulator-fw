@@ -311,6 +311,8 @@ const char *primo_start(uint8_t *fb0, uint8_t *fb1) {
     ready = false;
     memset(&pr, 0, sizeof(pr));
     pr.mem = emu_machine_ram();
+    // another machine ran meanwhile: its tape may have replaced ours in PSRAM
+    if (emu_machine_ram_owner() != EMU_OWNER_PRIMO) tape.loaded = false;
     emu_machine_ram_claim(EMU_OWNER_PRIMO);
     memset(pr.mem, 0, 0x10000);
 
@@ -388,6 +390,10 @@ const char *primo_insert_tape(const uint8_t *ptp, size_t size) {
         files++;
     }
     if (files == 0) return "Hibás .PTP fájl";
+    if (!ready) {                               // the ROM was missing at the start
+        const char *err = primo_start(NULL, NULL);
+        if (err) return err;
+    }
 
     memset(&tape, 0, sizeof(tape));
     tape.data = ptp;

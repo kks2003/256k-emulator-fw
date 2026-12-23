@@ -131,6 +131,10 @@ static uint8_t tape_input(uint32_t abs_cycle) {
 
 const char *jupace_insert_tape(const uint8_t *tap, size_t size) {
     if (size < 0x1C || tap[0] != 0x1A || tap[1] != 0x00) return "Nem Jupiter Ace .TAP fájl";
+    if (!ready) {                               // the ROM was missing at the start
+        const char *err = jupace_start(NULL, NULL);
+        if (err) return err;
+    }
     memset(&tape, 0, sizeof(tape));
     tape.data = tap;
     tape.size = size;
@@ -166,6 +170,8 @@ static const char *const rom_names[] = { "jupace.rom", "ace.rom", "jupiterace.ro
 const char *jupace_start(uint8_t *fb0, uint8_t *fb1) {
     ready = false;
     uint8_t *ram = emu_machine_ram();
+    // another machine ran meanwhile: its tape may have replaced ours in PSRAM
+    if (emu_machine_ram_owner() != EMU_OWNER_JUPACE) tape.loaded = false;
     emu_machine_ram_claim(EMU_OWNER_JUPACE);
     const char *err = sysrom_load(rom_names, ram + ACE_ROM_OFF, 0x2000);
     if (err) return err;

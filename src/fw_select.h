@@ -23,7 +23,8 @@
 // the very start of main() this firmware jumps into the selected image. The
 // scratch registers survive watchdog reboots (also the original firmware's
 // own "double reset" reboot) but are cleared at power-on, so switching the TVC
-// off and on returns to slot 0.
+// off and on returns to slot 0. Holding the TVC's RESET button for 3 seconds
+// in the original firmware does the same (return_to_menu_if_reset_held()).
 
 #define FW_SLOT_MAIN      0
 #define FW_SLOT_ORIGINAL  1
