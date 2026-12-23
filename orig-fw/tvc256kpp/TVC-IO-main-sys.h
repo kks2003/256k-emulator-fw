@@ -165,6 +165,7 @@ typedef enum {
     REG_USB_MOUSE_SPEED,
     REG_USB_MSC_CMD,
     REG_USB_DEBUG = 220,
+    REG_MENU_RETURN = 0xDF, // multi-firmware build: "EXT x,1", see orig-fw/menu-return
     REG_VSID_BASE = 0xE0
 } tvcpp_register_t;
 

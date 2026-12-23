@@ -90,6 +90,7 @@ static uint audio_pwm_slice;
 #define REG_SCREEN_VIDEOMODE  0xA0
 #define REG_EMU_COMMAND       0xD0
 #define REG_FW_SLOTS          0xD8 // read: bit n = firmware slot n holds a valid image
+#define REG_FW_DIAG           0xD9 // 0xD9..0xDB read: last firmware switch (fw_select.h)
 #define REG_EMU_KBD_BASE      0xE0 // 0xE0..0xE9: Direct 10 keyboard matrix rows (Row 0..9)
 
 // -----------------------------------------------------------------------------
@@ -129,6 +130,7 @@ static volatile bool core0_vsync_trigger = false;
 // IRQ always returns within a single Z80 bus cycle.
 #define EMU_CMD_NONE 0xFF
 static volatile uint8_t pending_emu_cmd = EMU_CMD_NONE;
+static volatile uint8_t pending_boot_slot = 0;   // firmware slot to switch to
 
 // Valid firmware slots (bit n = slot n), checked once at boot (fw_select.h)
 static volatile uint8_t fw_slots_valid = 0;
@@ -201,6 +203,8 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 if (register_select == REG_SCREEN_VIDEOMODE) data = video_mode;
                 else if (register_select == REG_EMU_COMMAND) data = emu_running ? 1 : 0;
                 else if (register_select == REG_FW_SLOTS) data = fw_slots_valid;
+                else if (register_select >= REG_FW_DIAG && register_select < REG_FW_DIAG + 3)
+                    data = fw_select_diag[register_select - REG_FW_DIAG];
             }
             set_data_out(data);
             enable_data_bus();
@@ -218,8 +222,13 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 if (register_select == REG_SCREEN_VIDEOMODE) {
                     video_mode = data;
                 } else if (register_select == REG_EMU_COMMAND) {
-                    // Deferred to Core 0 (see process_emu_command)
-                    pending_emu_cmd = data;
+                    // Deferred: a firmware switch to Core 1's main loop, all
+                    // else to Core 0 (see process_emu_command)
+                    if (data > EMU_CMD_BOOT_SLOT_BASE && data < EMU_CMD_BOOT_SLOT_BASE + FW_SLOT_COUNT) {
+                        pending_boot_slot = data - EMU_CMD_BOOT_SLOT_BASE;
+                    } else {
+                        pending_emu_cmd = data;
+                    }
                 } else if (register_select >= REG_EMU_KBD_BASE && register_select < (REG_EMU_KBD_BASE + 10)) {
                     tvc_kbd_matrix[register_select - REG_EMU_KBD_BASE] = data;
                 }
@@ -406,6 +415,16 @@ void core1_video_entry(void) {
                 overlay_active = false;
             }
             still_frames = 0;
+            // Switch to another firmware image (e.g. the original TVC256k++
+            // firmware). Done here, so that it works even if Core 0 is busy
+            // with the pendrive or has stopped. The TVC waits in its own RAM
+            // meanwhile, then does a cold reset so the new firmware's card
+            // init runs. An empty slot: stay in this firmware.
+            uint8_t slot = pending_boot_slot;
+            if (slot) {
+                pending_boot_slot = 0;
+                if (fw_slots_valid & (1u << slot)) fw_select_reboot_into(slot);
+            }
             sleep_ms(1);
             continue;
         }
@@ -626,17 +645,7 @@ static void process_emu_command(void) {
             emu_running = true;
             break;
         default:
-            if (cmd > EMU_CMD_BOOT_SLOT_BASE && cmd < EMU_CMD_BOOT_SLOT_BASE + FW_SLOT_COUNT) {
-                // (slot 0 is this firmware itself: nothing to switch to)
-                // Switch to another firmware image (e.g. the original TVC256k++
-                // firmware). The TVC waits in its own RAM meanwhile, then does
-                // a cold reset so the new firmware's card init runs.
-                emu_running = false;
-                video_mode = 0;
-                stop_audio();
-                fw_select_reboot_into((uint8_t)(cmd - EMU_CMD_BOOT_SLOT_BASE));
-                // Only returns if the slot is empty: stay in this firmware
-            }
+            // (EMU_CMD_BOOT_SLOT_BASE + n: done by Core 1, see core1_video_entry)
             break;
     }
 }

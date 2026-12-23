@@ -16,6 +16,7 @@
  */
 
 // #define PICO_VTABLE_PER_CORE 1
+#include "hardware/watchdog.h"
 #include <stdio.h>
 #include "pico/stdlib.h"
 #include "hardware/pio.h"
@@ -66,7 +67,6 @@ void initRegisterPointers();
 
 extern absolute_time_t lastStart;
 void blink_slow(int n);
-void return_to_menu_if_reset_held();
 
 void main_graphics() {
     init_graphics_subsystem();
@@ -77,7 +77,8 @@ void main_graphics() {
 
     // set_raw_exception_handler(HARDFAULT_EXCEPTION, &hardfault_handler, save);
 
-    return_to_menu_if_reset_held();     // (RESET still held after a double reset)
+    watchdog_hw->scratch[2] = 0x40;     // multi-firmware build: running (src/fw_select.h)
+    while(gpio_get(PIN_RESET) == 0) {}
 
 
     lastStart = get_absolute_time();

@@ -30,6 +30,7 @@ void_ret:
 REG_SYS_COMMAND             equ $00
 REG_SCREEN_VIDEOMODE        equ $A0
 REG_EMU_COMMAND             equ $D0     ; 0: Stop, 1: Run ZX Spectrum, 2: Reset
+REG_FW_DIAG                 equ $D9     ; $D9..$DB olvasas: a legutobbi firmware-valtas allapota
 REG_FW_SLOTS                equ $D8     ; olvasas: n. bit = az n. firmware-slot ervenyes
 REG_EMU_KBD_BASE            equ $E0     ; $E0..$E9: TVC matrix sorok (0..9) közvetlen regiszterei
 
@@ -373,6 +374,26 @@ show_menu:
 	jr .static_loop
 .static_done:
 	call ink_normal
+	; A legutobbi firmware-valtas allapota: K:llrrRR (lasd src/fw_select.h)
+	ld bc, 2 + 256 * 24
+	rst $30
+	db F_CPOS
+	ld a, 'K'
+	call put_char
+	ld a, ':'
+	call put_char
+	ld e, REG_FW_DIAG
+.diag_loop:
+	ld a, (card_base_port)
+	ld c, a
+	out (c), e
+	inc c
+	in a, (c)
+	call print_hex
+	inc e
+	ld a, e
+	cp REG_FW_DIAG + 3
+	jr nz, .diag_loop
 
 	; Ervenyes kivalasztas (a kartya RAM-ja bekapcsolaskor barmi lehet)
 	ld a, (menu_sel)
@@ -548,6 +569,21 @@ ink_normal:
 	ret
 
 ; A = karakter kiirasa az editorral (HL megmarad)
+print_hex:
+	push af
+	rrca
+	rrca
+	rrca
+	rrca
+	call .digit
+	pop af
+.digit:
+	and $0F
+	cp 10
+	jr c, .dec
+	add a, 'A' - '0' - 10
+.dec:
+	add a, '0'
 put_char:
 	push af
 	push bc
@@ -883,7 +919,7 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.17.10    USB / pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.17.12 USB pendrive", 0
 	db 2, 3, INK_TITLE, "==============================", 0
 	db 2, 19, INK_TITLE, "==============================", 0
 	db 2, 20, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
@@ -956,7 +992,7 @@ txt_basic:     db "Vissza a TVC BASIC-be   ", 0
 
 msg_confirm_orig:
 	db "Eredeti 256k++ FW. Vissza:\r\n"
-	db "RESET 4 mp-ig. Indulhat? (I/N)", 0
+	db "EXT 0,1  Indulhat? (I/N)", 0
 
 msg_no_orig:
 	db "Az eredeti firmware hi", a_, "nyzik!\r\n"

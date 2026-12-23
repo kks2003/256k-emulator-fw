@@ -37,12 +37,12 @@ jobs:
       - name: Build Firmware
         run: |
           cmake --build build
-          cp build/256k-multi-fw.uf2 build/256k-multi-fw-v0.17.10.uf2 || true
+          cp build/256k-multi-fw.uf2 build/256k-multi-fw-v0.17.12.uf2 || true
 
       - name: Upload UF2 Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 256k-emulator-fw-v0.17.10-uf2
+          name: 256k-emulator-fw-v0.17.12-uf2
           path: |
             build/*.uf2
             build/*.bin

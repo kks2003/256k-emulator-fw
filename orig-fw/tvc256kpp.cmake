@@ -5,7 +5,9 @@
 #
 # Differences from upstream:
 #  - linker/memmap_custom.ld: FLASH region at 0x10080000 instead of 0x10000000
-#  - the Z80 card ROM is the upstream prebuilt binaries/tvc-256k++.bin (it was
+#  - "EXT x,1" returns to the multi-emulator: menu-return/, REG_MENU_RETURN
+#  - the Z80 card ROM is the upstream prebuilt binaries/tvc-256k++.bin plus that
+#    small addition (menu-return/tvc-256k++.bin; the upstream one was
 #    assembled with sjasm 0.42 from the Z80/*.asm sources included here; those
 #    sources are unchanged since, apart from line endings)
 #  - the shared libraries (lib/fatfs, lib/littlefs, lib/pico-pio-usb,
@@ -56,8 +58,8 @@ pico_enable_stdio_usb(tvc256kpp-orig 0)
 add_custom_command(
     OUTPUT ${ORIG_FW_GEN}/tvc-256k++.o
     COMMAND ${CMAKE_OBJCOPY} -I binary -O elf32-littlearm -B arm --rename-section .data=.flashdata --set-section-flags .flashdata=alloc,load,readonly tvc-256k++.bin ${ORIG_FW_GEN}/tvc-256k++.o
-    DEPENDS ${ORIG_FW_DIR}/binaries/tvc-256k++.bin
-    WORKING_DIRECTORY ${ORIG_FW_DIR}/binaries
+    DEPENDS ${ORIG_FW_DIR}/../menu-return/tvc-256k++.bin
+    WORKING_DIRECTORY ${ORIG_FW_DIR}/../menu-return
     COMMENT "Embedding original TVC256k++ Z80 card ROM"
 )
 add_custom_command(

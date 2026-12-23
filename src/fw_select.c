@@ -7,6 +7,9 @@
 #include "hardware/structs/scb.h"
 #include "hardware/structs/systick.h"
 #include "hardware/regs/addressmap.h"
+#include "hardware/structs/powman.h"
+
+uint8_t fw_select_diag[3];
 
 #define FW_SELECT_MAGIC 0x54564346u // "FCVT"
 
@@ -60,24 +63,35 @@ static void __attribute__((noreturn)) jump_to_image(uint32_t image_addr) {
 }
 
 void fw_select_boot_check(void) {
-    if (watchdog_hw->scratch[0] != FW_SELECT_MAGIC) return;
+    uint32_t reason = powman_hw->chip_reset;
+    fw_select_diag[0] = (uint8_t)watchdog_hw->scratch[2];
+    fw_select_diag[1] = (uint8_t)(reason >> 16);
+    fw_select_diag[2] = (uint8_t)(reason >> 24);
+    if (watchdog_hw->scratch[0] != FW_SELECT_MAGIC) {
+        watchdog_hw->scratch[2] = 0;
+        return;
+    }
 
     uint8_t slot = (uint8_t)watchdog_hw->scratch[1];
     if (slot != FW_SLOT_MAIN && fw_select_slot_valid(slot)) {
         // Keep the selection: the original firmware reboots itself on a TVC
         // double reset and must come back up as itself, not as slot 0.
+        watchdog_hw->scratch[2] = 0x20;
         jump_to_image(fw_slot_addr[slot]);
     }
+    fw_select_diag[0] = 0xE2;
 
     // Slot 0 or an empty/invalid slot: forget the selection, run normally
     watchdog_hw->scratch[0] = 0;
     watchdog_hw->scratch[1] = 0;
 }
 
-void fw_select_reboot_into(uint8_t slot) {
-    if (!fw_select_slot_valid(slot)) return;
+// The caller has checked the slot (fw_slots_valid, read at boot). It is not
+// read again here: the flash may be busy with the other core's work.
+void __not_in_flash_func(fw_select_reboot_into)(uint8_t slot) {
     watchdog_hw->scratch[0] = FW_SELECT_MAGIC;
     watchdog_hw->scratch[1] = slot;
+    watchdog_hw->scratch[2] = 0x10;
     watchdog_reboot(0, 0, 0);
     while (true) {
         tight_loop_contents();

@@ -182,6 +182,7 @@ void blink_fast(int n) {
  */
 
 int main() {
+    watchdog_hw->scratch[2] = 0x30;     // multi-firmware build: started (src/fw_select.h)
     gpio_init(PIN_LED);
     gpio_set_dir(PIN_LED, true);
     gpio_init(PIN_RESET);
