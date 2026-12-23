@@ -765,10 +765,14 @@ extern uint8_t SID[32];
 // Multi-firmware build (src/fw_select.h): RESET held for 3 s returns to the
 // multi-emulator (slot 0). The Z80 stands still while RESET is low, so
 // waiting here does not disturb the bus. Returns when RESET is released.
+// Not in the first 10 s: while the TVC starts after a switch, a low RESET line
+// must never throw the card back to the menu.
 void return_to_menu_if_reset_held() {
     absolute_time_t start = get_absolute_time();
     while(gpio_get(PIN_RESET) == 0) {
-        if(absolute_time_diff_us(start, get_absolute_time()) > 3000000) {
+        if(absolute_time_diff_us(start, get_absolute_time()) > 3000000 &&
+           to_us_since_boot(get_absolute_time()) > 10000000) {
+            watchdog_hw->scratch[2] = 0x50; // (shown by the menu: RESET held)
             watchdog_hw->scratch[0] = 0;    // forget the selected slot
             watchdog_hw->scratch[1] = 0;
             watchdog_reboot(0, 0, 0);

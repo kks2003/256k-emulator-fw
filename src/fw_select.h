@@ -33,13 +33,22 @@
 // REG_EMU_COMMAND values 0x10 + n: reboot into firmware slot n
 #define EMU_CMD_BOOT_SLOT_BASE 0x10
 
+// How far the last switch got, kept in watchdog scratch[2] and shown in the
+// menu ("K:" + step + reset reason) when this firmware starts again:
+//   10 reboot requested   20 jumping into the image   E2 image not valid
+//   30 original started   40 original serves the TVC  50 RESET held: back
+//   00 no switch (or a power-on / brown-out reset cleared the registers)
+// Reason: POWMAN CHIP_RESET bits 16-23 (01 power-on, 02 brown-out, 04 RUN pin)
+// and bits 24-31 (01 watchdog, 04 glitch detector).
+extern uint8_t fw_select_diag[3];
+
 // Call first thing in main(): jumps into the selected firmware, if any.
 void fw_select_boot_check(void);
 
 // True if slot n holds a plausible firmware image.
 bool fw_select_slot_valid(uint8_t slot);
 
-// Remember slot n and reboot into it (does not return if the slot is valid).
+// Remember slot n and reboot into it; does not return. Check the slot first.
 void fw_select_reboot_into(uint8_t slot);
 
 #endif // FW_SELECT_H
