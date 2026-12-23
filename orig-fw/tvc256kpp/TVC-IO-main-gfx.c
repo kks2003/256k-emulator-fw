@@ -66,6 +66,7 @@ void initRegisterPointers();
 
 extern absolute_time_t lastStart;
 void blink_slow(int n);
+void return_to_menu_if_reset_held();
 
 void main_graphics() {
     init_graphics_subsystem();
@@ -76,7 +77,7 @@ void main_graphics() {
 
     // set_raw_exception_handler(HARDFAULT_EXCEPTION, &hardfault_handler, save);
 
-    while(gpio_get(PIN_RESET) == 0) {}
+    return_to_menu_if_reset_held();     // (RESET still held after a double reset)
 
 
     lastStart = get_absolute_time();

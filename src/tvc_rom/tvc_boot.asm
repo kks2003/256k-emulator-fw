@@ -130,12 +130,42 @@ init:
 	;   (billentyuzet halott, a gep "lefagy").
 	ld a, ($0B21)
 	inc a
-	ret z
+	jr z, warm_reset
 
 	; Beallitjuk az EXT vektort a TVC-ben
 	call setup_ext
 
 	ret
+
+; Meleg reset: ha a page 0 ugrokodja egy MASIK firmware-e (az eredetibol a
+; RESET nyomva tartasaval leptek vissza), a TVC-nek hideg reset kell, kulonben
+; az EXT parancs rossz cimre ugrana. Ha nincs ott ugrokod, nem nyulunk hozza.
+warm_reset:
+	ld a, (ix+$10)
+	cp $F5                     ; push af
+	ret nz
+	ld a, (ix+$11)
+	cp $F3                     ; di
+	ret nz
+	ld l, (ix+$10 + call_position - common_jump_code + 1)
+	ld h, (ix+$10 + call_position - common_jump_code + 2)
+	ld de, ext_code
+	or a
+	sbc hl, de
+	ret z                      ; a mienk
+	add hl, de
+	ld de, temporary_isr
+	or a
+	sbc hl, de
+	ret z                      ; a mienk, a boot kozben
+	di
+	ld a, $F0                  ; U0-U1-U2-EXT: az $4000 biztosan az U1
+	out ($02), a
+	ld hl, cold_reset_code
+	ld de, FW_SWITCH_RAM
+	ld bc, fw_switch_code_end - cold_reset_code
+	ldir
+	jp FW_SWITCH_RAM
 
 ; ------------------------------------------------------------------------------
 ; EXT VEKTOR HOOK (A TVC256k++ MINTAJARA)
@@ -633,6 +663,7 @@ fw_switch_code_port:
 	or e
 	jr nz, .fw_wait
 
+cold_reset_code:
 	; Hideg RESET: COLD_FLAG = $FF, SYS ROM a 0. lapra, ugras a 0-ra.
 	; A TVC OS ujra inicializal mindent, az eredeti kartya initje is lefut.
 	ld a, $FF
@@ -852,7 +883,7 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.17.8     USB / pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.17.9     USB / pendrive", 0
 	db 2, 3, INK_TITLE, "==============================", 0
 	db 2, 19, INK_TITLE, "==============================", 0
 	db 2, 20, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
@@ -924,8 +955,8 @@ txt_cpc:       db "Amstrad CPC 6128        ", 0
 txt_basic:     db "Vissza a TVC BASIC-be   ", 0
 
 msg_confirm_orig:
-	db "Az eredeti 256k++ firmware a\r\n"
-	db "kikapcsol", a_, "sig. Indulhat? (I/N)", 0
+	db "Eredeti 256k++ FW. Vissza:\r\n"
+	db "RESET 4 mp-ig. Indulhat? (I/N)", 0
 
 msg_no_orig:
 	db "Az eredeti firmware hi", a_, "nyzik!\r\n"
