@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.17.9`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.17.10`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 

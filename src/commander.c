@@ -157,6 +157,8 @@ static void sort_entries(void) {
     }
 }
 
+static bool dir_error = false;    // status_msg is about reading the folder
+
 static void reload_directory(void) {
     file_count = 0;
     selected_idx = 0;
@@ -175,7 +177,13 @@ static void reload_directory(void) {
         res = f_opendir(&dir, current_path);
     }
     if (res != FR_OK) {
+        set_status("Pendrive olvasási hiba (%d)", (int)res);
+        dir_error = true;
         return;
+    }
+    if (dir_error) {
+        dir_error = false;
+        status_msg[0] = '\0';
     }
 
     // Add parent directory option if not at root
