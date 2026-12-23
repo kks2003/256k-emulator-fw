@@ -20,6 +20,7 @@
 #include "tvc-system.pio.h"
 #include "tvc-dbushandler.pio.h"
 #include "TVC-IO-main-sys.h"
+void return_to_menu();
 #include "sprite.h"
 #include "psram.h"
 #include "tvc-routines.h"
@@ -344,6 +345,9 @@ void irq_handler_slotn() {
         gpio_xor_mask(1<<PIN_LED);
 
         if((addr & 0x03) == 1) {
+            if(prev_register_selected == REG_MENU_RETURN && data == 0x4D) {
+                return_to_menu(); // does not return
+            }
             if(prev_register_selected>=REG_VSID_BASE ) {
                 uint64_t t1_64 = timer_time_us_64(timer1_hw);
                 uint32_t sid_clk = t1_64 / 341;

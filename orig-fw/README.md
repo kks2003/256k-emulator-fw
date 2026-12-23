@@ -21,7 +21,7 @@ menüjéből lehet köztük váltani (lásd `src/fw_select.h`):
   (RP2350 partíció/ATRANS) szándékosan nem használunk: az eredeti firmware a
   flash drive-ot abszolút XIP-címekről olvassa, ezt a címfordítás elrontaná.
 - A Z80 kártya-ROM az eredeti repó előre fordított `binaries/tvc-256k++.bin`
-  fájlja (sjasm 0.42-vel készült a `Z80/*.asm` forrásból, ami azóta csak a
+  fájlja, az `EXT x,1` kiegészítéssel (lásd lent; az eredeti sjasm 0.42-vel készült a `Z80/*.asm` forrásból, ami azóta csak a
   sorvégekben változott).
 - A közös könyvtárak (`lib/fatfs`, `lib/littlefs`, `lib/pico-pio-usb`,
   `lib/tinyusb-new`) bájtra azonosak az eredetivel, ezeket a repó gyökeréből
@@ -38,12 +38,14 @@ menüjéből lehet köztük váltani (lásd `src/fw_select.h`):
   eredeti kártya működik (`EXT n` CLI, 256k RAM, flash drive, stb.).
 - Az eredeti firmware a TVC dupla RESET-jére újraindítja a kártyát – ilyenkor is
   az eredeti marad.
-- **Vissza a multi-emulátorra: a RESET gomb kb. 4 másodperces nyomva tartásával**
-  (3 másodperc után vált a kártya, a TVC pedig hidegindítást csinál), vagy a TVC
-  ki- és bekapcsolásával.
-- Ehhez az eredeti kódban a `reset_handler()` (`tvc-graphics.c`) hívja a
-  `return_to_menu_if_reset_held()` függvényt. Az indulás utáni első 10
-  másodpercben nem vált vissza.
+- **Vissza a multi-emulátorra: `EXT x,1` a TVC BASIC-ben** (`x` ugyanaz a szám,
+  mint a sima `EXT x` hívásnál, pl. `EXT 0,1`). A kártya újraindul, a TVC kb.
+  3 másodperc múlva hidegindítást csinál. A sima `EXT x` továbbra is az eredeti
+  parancssort (CLI) indítja. A TVC ki- és bekapcsolása is a menühöz visz vissza.
+- Ehhez a Z80 kártya-ROM egy kis kiegészítést kapott
+  ([`menu-return/menu-return.asm`](menu-return/menu-return.asm)): az upstream
+  fájl üres részében futó kód a `REG_MENU_RETURN` (`0xDF`) regiszterbe ír, erre
+  a `return_to_menu()` (`tvc-graphics.c`) indítja újra a kártyát.
 - A menü jobb felső sarkában a `K:llrrRR` kód a legutóbbi váltás állapota
   (lépés + a kártya újraindulásának oka, lásd `src/fw_select.h`).
 

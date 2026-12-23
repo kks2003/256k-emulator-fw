@@ -23,8 +23,8 @@
 // the very start of main() this firmware jumps into the selected image. The
 // scratch registers survive watchdog reboots (also the original firmware's
 // own "double reset" reboot) but are cleared at power-on, so switching the TVC
-// off and on returns to slot 0. Holding the TVC's RESET button for 3 seconds
-// in the original firmware does the same (return_to_menu_if_reset_held()).
+// off and on returns to slot 0. "EXT x,1" in the original firmware does the same
+// (orig-fw/menu-return, return_to_menu()).
 
 #define FW_SLOT_MAIN      0
 #define FW_SLOT_ORIGINAL  1
@@ -36,7 +36,7 @@
 // How far the last switch got, kept in watchdog scratch[2] and shown in the
 // menu ("K:" + step + reset reason) when this firmware starts again:
 //   10 reboot requested   20 jumping into the image   E2 image not valid
-//   30 original started   40 original serves the TVC  50 RESET held: back
+//   30 original started   40 original serves the TVC  50 EXT x,1: back
 //   00 no switch (or a power-on / brown-out reset cleared the registers)
 // Reason: POWMAN CHIP_RESET bits 16-23 (01 power-on, 02 brown-out, 04 RUN pin)
 // and bits 24-31 (01 watchdog, 04 glitch detector).
