@@ -135,6 +135,7 @@ static bool is_codemasters(const uint8_t *rom, size_t size) {
 }
 
 const char *sms_load_cart(const uint8_t *rom, size_t size, bool game_gear) {
+    cart_loaded = false;                                                // its PSRAM area was overwritten
     if ((size & 0x3FFF) == 512) { rom += 512; size -= 512; }            // copier header
     if (size < 0x2000 || size > SMS_ROM_MAX) return "Hibás méretű cartridge";
     emu_machine_ram_claim(EMU_OWNER_SMS);

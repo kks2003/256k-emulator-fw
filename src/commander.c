@@ -169,6 +169,11 @@ static void reload_directory(void) {
     DIR dir;
     FILINFO fno;
     FRESULT res = f_opendir(&dir, current_path);
+    if ((res == FR_NO_PATH || res == FR_INVALID_NAME) && strcmp(current_path, "0:/") != 0) {
+        // the remembered folder is not on this pendrive: back to the root
+        strcpy(current_path, "0:/");
+        res = f_opendir(&dir, current_path);
+    }
     if (res != FR_OK) {
         return;
     }
@@ -502,9 +507,12 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
 
     // Dynamic pendrive detection: auto-reload when drive finishes mounting or list is empty
     static bool was_mounted = false;
+    static int retry_wait = 0;      // empty list: look again once a second only
     bool is_mounted = usb_is_drive_mounted();
-    if (is_mounted && (!was_mounted || file_count == 0)) {
+    if (retry_wait > 0) retry_wait--;
+    if (is_mounted && (!was_mounted || (file_count == 0 && retry_wait == 0))) {
         was_mounted = true;
+        retry_wait = 50;
         reload_directory();
     } else if (!is_mounted && was_mounted) {
         was_mounted = false;

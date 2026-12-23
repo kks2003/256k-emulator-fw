@@ -59,6 +59,8 @@ void spec_out_byte(spectrum_t *spec, uint16_t port, uint8_t val, int cycles) {
 // MAME's sinclair/spec128.cpp: 7FFD = A15 and A1 low, FFFD = A15 A14 high and
 // A1 low (select / read), BFFD = A15 high, A14 and A1 low (write)).
 // -----------------------------------------------------------------------------
+static int autotype_pos = -1;   // auto-typing after a tape is inserted (below)
+
 static inline uint8_t *bank128(spectrum_t *spec, int bank) {
     return spec->memory + (bank & 7) * 0x4000;
 }
@@ -105,6 +107,10 @@ void spectrum_init_model(spectrum_t *spec, uint8_t *framebuffer, spectrum_model_
     spec->audio_render_buf = audio;
     spec->memory = emu_machine_ram();
     emu_machine_ram_claim(EMU_OWNER_SPECTRUM);
+    // The tape time starts again: no half-played tape (or one of another
+    // machine, whose image is no longer in PSRAM) may stay in the player
+    zxtape_eject();
+    autotype_pos = -1;
     spec->model = model;
     spec->bus.in = spec_bus_in;
     spec->bus.out = spec_bus_out;
@@ -236,7 +242,7 @@ static inline void spec_press_key(spectrum_t *spec, int row, int bit) {
 // Auto-typing after a tape is inserted: key steps (row << 4 | bit, up to
 // two keys each, 0xFF = none), each held 4 frames and released 4 frames
 static const uint8_t *autotype_steps;
-static int autotype_len, autotype_pos = -1, autotype_wait;
+static int autotype_len, autotype_wait;
 
 static void autotype_keys(spectrum_t *spec) {
     if (autotype_pos < 0) return;
@@ -253,9 +259,9 @@ static void autotype_keys(spectrum_t *spec) {
 }
 
 const char *spectrum_insert_tape(spectrum_t *spec, const uint8_t *data, size_t size, bool tzx) {
+    spectrum_init_model(spec, spec->framebuffer, spec->model);
     const char *err = zxtape_insert(data, size, tzx);
     if (err) return err;
-    spectrum_init_model(spec, spec->framebuffer, spec->model);
     // 48K: LOAD "" ENTER (J, SYMBOL SHIFT + P twice, ENTER); 128K: the menu's
     // first item, Tape Loader: ENTER
     static const uint8_t load48[] = { 0x63, 0xFF, 0x71, 0x50, 0x71, 0x50, 0x60, 0xFF };
@@ -595,6 +601,8 @@ static const char *load_sna128(spectrum_t *spec, const uint8_t *s, size_t size) 
 }
 
 const char *spectrum_load_snapshot(spectrum_t *spec, const uint8_t *data, size_t size, bool is_sna) {
+    zxtape_eject();
+    autotype_pos = -1;
     if (!is_sna) return spectrum_load_z80(spec, data, size);
     if (size == 49179) {
         spec_set_model(spec, SPECTRUM_48K);
