@@ -150,7 +150,7 @@ void nes_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *m) {
 
     uint8_t p1 = read_pad(m[8]);
     if ((m[5] & 0x40) || (m[6] & 0x04)) p1 |= 0x01;         // É, X
-    if ((m[5] & 0x08) || (m[2] & 0x10)) p1 |= 0x02;         // Á, Z
+    if ((m[5] & 0x08) || (m[6] & 0x40)) p1 |= 0x02;         // Á, Y
     if ((m[7] & 0x20) || (m[5] & 0x20)) p1 |= 0x04;         // SPACE, Ű: SELECT
     if (m[5] & 0x10) p1 |= 0x08;                            // RETURN: START
     nes->pad[0] = p1;

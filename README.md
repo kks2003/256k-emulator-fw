@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.20.0`** – 13 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.20.1`** – 13 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -153,7 +153,7 @@ Amerikai (NTSC, 60 Hz) Nintendo Entertainment System: 6502 (2A03) az ismert nem 
 
 - **Cartridge:** `.nes` (iNES / NES 2.0) a pendrive-ról, a kártya PSRAM-jába töltve. Támogatott áramkörök (mapper): 0, 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3), 7 (AxROM), 11, 13, 34, 66, 71, 87, 94, 140, 180, 185, 206. Más mappernél a Commander kiírja a számát.
 - **Mentés:** az elemes játékok állása `.sav` fájlba kerül a ROM mellé (lásd feljebb).
-- **Irányítás:** beépített botkormány = 1. pad, külső = 2. pad; FIRE / É / X = A, ACC / Á / Z = B, RETURN = START, SZÓKÖZ / Ű = SELECT, LOCK = Commander.
+- **Irányítás:** beépített botkormány = 1. pad, külső = 2. pad; FIRE / É / X = A, ACC / Á / Y = B, RETURN = START, SZÓKÖZ / Ű = SELECT, LOCK = Commander.
 - **Kép:** a teljes 256×240 pont látszik; a NES 64 színe a TVC 16 színére kerekítve. A gép a saját 60 Hz-es sebességével fut az 50 Hz-es TVC képen, ezért minden hatodik kép kimarad.
 - **Korlátok:** az európai (PAL) változatok gyorsabban futnak; a Famicom lemezes és bővített hangú játékai nem támogatottak.
 
@@ -173,7 +173,7 @@ A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölt
 | :--- | :--- |
 | Botkormány (beépített és külső) | D-pad |
 | FIRE, **É**, X | A |
-| ACC, **Á**, Z | B |
+| ACC, **Á**, Y | B |
 | RETURN | START |
 | SPACE, **Ű** | SELECT |
 | LOCK | ROM választó (Commander) |

@@ -220,7 +220,7 @@ void gameboy_draw_border(uint8_t *fb) {
 }
 
 static void update_joypad(const uint8_t *m) {
-    uint8_t r2 = m[2], r5 = m[5], r6 = m[6], r7 = m[7];
+    uint8_t r5 = m[5], r6 = m[6], r7 = m[7];
     uint8_t joy = m[8] | m[9]; // built-in / external joystick rows
     uint8_t pressed = 0;
 
@@ -229,7 +229,7 @@ static void update_joypad(const uint8_t *m) {
     if (joy & 0x40) pressed |= JOYPAD_LEFT;
     if (joy & 0x20) pressed |= JOYPAD_RIGHT;
     if ((joy & 0x08) || (r5 & 0x40) || (r6 & 0x04)) pressed |= JOYPAD_A;      // FIRE, É, X
-    if ((joy & 0x10) || (r5 & 0x08) || (r2 & 0x10)) pressed |= JOYPAD_B;      // ACC, Á, Z
+    if ((joy & 0x10) || (r5 & 0x08) || (r6 & 0x40)) pressed |= JOYPAD_B;      // ACC, Á, Y
     if (r5 & 0x10) pressed |= JOYPAD_START;                                   // RETURN
     if ((r7 & 0x20) || (r5 & 0x20)) pressed |= JOYPAD_SELECT;                 // SPACE, Ű
 

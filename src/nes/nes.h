@@ -18,7 +18,7 @@
 // 60 Hz: the sound sets the pace, as with the Game Boy.
 //
 // Controls (TVC): built-in / external 2 joystick = pad 1 / 2,
-//   FIRE, É, X = A   ACC, Á, Z = B   RETURN = START   SPACE, Ű = SELECT
+//   FIRE, É, X = A   ACC, Á, Y = B   RETURN = START   SPACE, Ű = SELECT
 //   LOCK = cartridge selector (USB Commander)
 // -----------------------------------------------------------------------------
 

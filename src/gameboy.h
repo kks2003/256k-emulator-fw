@@ -17,7 +17,7 @@
 // Controls (TVC):
 //   joystick / cursor   D-pad
 //   FIRE, É, X          A
-//   ACC, Á, Z           B
+//   ACC, Á, Y           B
 //   RETURN              START
 //   SPACE, Ű            SELECT
 //   LOCK                ROM selector (USB Commander)
