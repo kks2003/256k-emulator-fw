@@ -716,8 +716,8 @@ start_spectrum_basic:
 	ld a, 1
 	jr launch_emu
 
-start_spectrum_commander:
-	ld a, 4
+start_a2600:
+	ld a, 3                    ; Atari 2600 (cartridge a pendrive-rol)
 	jr launch_emu
 
 start_gameboy:
@@ -923,7 +923,7 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.20.1 USB pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.21.0 USB pendrive", 0
 	db 2, 3, INK_TITLE, "==============================", 0
 	db 2, 20, INK_TITLE, "==============================", 0
 	db 2, 21, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
@@ -941,8 +941,8 @@ menu_table:
 	dw start_spectrum128
 	dw txt_spec128
 	db '4'
-	dw start_spectrum_commander
-	dw txt_commander
+	dw start_a2600
+	dw txt_a2600
 	db '5'
 	dw start_gameboy
 	dw txt_gameboy
@@ -983,7 +983,7 @@ menu_table:
 txt_orig:      db "Eredeti 256k++ firmware ", 0
 txt_spec48:    db "ZX Spectrum 48K         ", 0
 txt_spec128:   db "ZX Spectrum 128K        ", 0
-txt_commander: db "Spectrum USB Commander  ", 0
+txt_a2600:     db "Atari 2600              ", 0
 txt_gameboy:   db "Game Boy                ", 0
 txt_primo:     db "Primo A-64              ", 0
 txt_ht1080z:   db "HT-1080Z                ", 0

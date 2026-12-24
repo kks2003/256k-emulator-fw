@@ -6,7 +6,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "emu_mem.h"
+#include "m6502.h"
 
 #define NES_FIFO_LEN    4096            // samples (power of 2)
 #define NES_WRAM_SIZE   0x8000
@@ -14,22 +14,13 @@
 #define NES_PRG_SIZE    0x8000          // copy of a small PRG ROM
 
 typedef struct {
-    // --- CPU ---
-    uint32_t cyc;                       // bus cycles since the reset (wraps)
-    uint16_t pc;
-    uint8_t a, x, y, s;
-    uint8_t c, v, d, i;                 // flags, 0 / 1
-    uint8_t n, z;                       // N = bit 7 of n, Z = (z == 0)
-    uint8_t i_poll;                     // I flag as the interrupt logic sees it
-    bool nmi_pending, nmi_delay, jammed;
+    M6502_STATE                         // must be the first (m6502.h)
+
     uint8_t irq;                        // NES_IRQ_* lines
     uint32_t nmi_dot, irq_dot;          // when they came (dot time)
-    uint8_t bus;                        // last value on the data bus
     uint32_t next_event;                // cycle at which nes_events() is due
-    uint8_t ram[0x800];
 
     // --- memory map ---
-    const uint8_t *prg[4];              // 8 kB pages at 0x8000
     const uint8_t *chr[8];              // 1 kB pages
     uint8_t *nt[4];                     // name tables
     uint8_t *wram;                      // 0x6000-0x7FFF, NULL: none

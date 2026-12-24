@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.20.1`** – 13 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.21.0`** – 14 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -25,7 +25,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 | :---: | :--- | :--- | :--- | :---: |
 | 1 | Eredeti TVC256k++ firmware | – | – | ✅ |
 | 2 / 3 | ZX Spectrum 48K / 128K | `.SNA` `.Z80` `.TAP` `.TZX` | – (beépített) | ✅ 48K |
-| 4 | Spectrum USB Commander | (mint a Spectrum) | – | ✅ |
+| 4 | Atari 2600 | `.A26` `.BIN` | – | ⏳ |
 | 5 | Nintendo Game Boy | `.GB` `.GBC` (DMG) | – | ✅ kép és hang |
 | 6 | Microkey Primo A-64 | `.PTP` `.PRI` `.PP` | `primo.rom` | ⏳ |
 | 7 | HT-1080Z | `.CAS` `.CMD` | `ht1080z.rom`, `ht1080z_chr.rom` | ⏳ |
@@ -70,7 +70,8 @@ A TVC ebben a felállásban „retro terminálként” működik:
 │   ├── tvc_rom/              # TVC oldali menü (Z80, sjasmplus) és C fejléce
 │   ├── spectrum/             # Z80 mag, Spectrum 48K/128K, ULA, kazetta (TAP/TZX)
 │   ├── gameboy.c             # Game Boy (Peanut-GB + minigb_apu)
-│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/  nes/
+│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/  nes/  a2600/
+│   ├── m6502.c               # 6502 mag (NES, Atari 2600)
 │   ├── tms9918.c  sn76489.c  ay8912.c
 │   └── emu_mem.c  sysrom.c  usb_host.c
 ├── lib/                      # Peanut-GB, minigb_apu, C-BIOS, FatFs, LittleFS, TinyUSB, pico-pio-usb
@@ -111,7 +112,7 @@ A 128K-s Spectrum: 128 kB RAM (8 lapozható bank, 0x7FFD port), a két 128K ROM 
 
 - A 128K-s menüben a TVC SHIFT + 6 / 7 (= Spectrum CAPS SHIFT + 6 / 7) lép, ENTER választ.
 - **Kazetta:** a USB Commander a `.TAP` és `.TZX` szalagképeket is betölti. A firmware újraindítja a gépet, és magától beírja a `LOAD ""`-t (48K), illetve a 128K menüjében a „Tape Loader”-t választja. A szalagjelet valódi impulzusokként adja az EAR bemenetre, ezért a gyorstöltős és egyedi betöltők is működnek (TZX: 10, 11, 12, 13, 14, 20, 24/25 blokkok; a 15, 18, 19 blokkokat átugorja). A szalag csak akkor halad, amikor egy betöltő olvassa (kb. 2 mp tétlenség után megáll, pl. többrészes játékoknál), és betöltés közben 8× gyorsan fut.
-- A USB Commander (menü [4], vagy LOCK) a 128K-s `.SNA` (131103 / 147487 bájt) és `.Z80` (v2/v3, 128K) snapshotokat is betölti, és magától átvált 128K-ra; a 48K-s snapshotokhoz vissza 48K-ra.
+- A USB Commander (LOCK) a 128K-s `.SNA` (131103 / 147487 bájt) és `.Z80` (v2/v3, 128K) snapshotokat is betölti, és magától átvált 128K-ra; a 48K-s snapshotokhoz vissza 48K-ra.
 
 ### 🕹️ Sega SG-1000 (menü [8])
 
@@ -146,6 +147,14 @@ Jupiter Ace (Jupiter Cantab, 1982): Z80 3,25 MHz, Forth a ROM-ban, 32×24 karakt
 - **ROM:** a pendrive `/roms/jupace.rom` fájlja (8 kB; a MAME `rom-a.z1` + `rom-b.z2` egymás után).
 - **Programok:** `.TAP` szalag a USB Commanderből (LOCK), utána az Ace-en `LOAD név` (szótár) vagy `0 0 BLOAD név` (bájtok). A szalag csak akkor halad, amikor az Ace olvassa, és gyorsítva (8×) töltődik.
 - **Billentyűk:** felirat szerint (Spectrum-szerű kiosztás), SHIFT = SHIFT, ALT = SYMBOL SHIFT, DEL = DELETE, botkormány = kurzor (SHIFT + 5/6/7/8), FIRE / É = SPACE. A Forth szavak nagybetűsek: CAPS LOCK = SHIFT + 2.
+
+### 🕹️ Atari 2600 (menü [4])
+
+Az Atari Video Computer System (1977): 6507 processzor, a TIA kép- és hangchip, 128 bájt RAM. ROM nem kell hozzá. Saját kód (`src/a2600/`): a TIA a valódi chip számlálóival, képpontonként működik (HMOVE, sor közbeni írások, ütközések), valódi gépen ellenőrzött nyilvános tesztprogramokkal és szabad játékokkal próbálva.
+
+- **Cartridge:** `.a26` / `.bin`, legfeljebb 64 kB; a bankváltót a firmware a méretből és a kódból ismeri fel: 2K, 4K, CommaVid, F8, F6, F4 (Superchip RAM-mal is), FA, E0, E7, FE, 3F, 3E, EF, F0, DPC (Pitfall II). Az ARM processzort tartalmazó mai cartridge-ek (DPC+, CDF) és a Supercharger kazetták nem mennek.
+- **Irányítás:** beépített botkormány = 1. játékos, külső = 2.; FIRE / É / X = tűz, **RETURN = RESET (start)**, SZÓKÖZ / Ű = SELECT (játékváltozat), 1 / 2 = az 1. / 2. játékos nehézsége, 3 = színes / fekete-fehér, P = botkormány vagy tekerő (paddle) – ilyenkor a botkormány bal / jobb forgatja a gombot, LOCK = Commander.
+- **Kép:** 160 pont széles kép 256-ra nyújtva, a 128 szín a TVC 16 színére kerekítve. Az amerikai (NTSC, 60 Hz) és az európai (PAL, 50 Hz) játékokat a firmware magától megkülönbözteti.
 
 ### 🍄 Nintendo NES (menü [N])
 
@@ -235,7 +244,7 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | 1 | Eredeti 256k++ firmware |
 | 2 | ZX Spectrum 48K |
 | 3 | ZX Spectrum 128K |
-| 4 | Spectrum USB Commander |
+| 4 | Atari 2600 |
 | 5 | Game Boy |
 | 6 | Primo A-64 |
 | 7 | HT-1080Z |
