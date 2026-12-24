@@ -28,6 +28,7 @@
 #include "cpc/cpc.h"
 #include "nes/nes.h"
 #include "a2600/a2600.h"
+#include "zx81/zx81.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -139,7 +140,7 @@ static volatile uint8_t pending_boot_slot = 0;   // firmware slot to switch to
 static volatile uint8_t fw_slots_valid = 0;
 
 // Which emulator runs while emu_running (Core 0 only)
-typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC, EMU_KIND_NES, EMU_KIND_A2600 } emu_kind_t;
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC, EMU_KIND_NES, EMU_KIND_A2600, EMU_KIND_ZX81 } emu_kind_t;
 static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
@@ -546,12 +547,17 @@ static void process_emu_command(void) {
             commander_close();
             emu_running = true;
             break;
-        case 4: // USB Commander
-            emu_kind = EMU_KIND_SPECTRUM;
-            restart_spectrum();
-            commander_open_mode(COMMANDER_MODE_SPECTRUM);
+        case 4: { // Sinclair ZX81 (ROM from the pendrive, see zx81/zx81.h)
+            emu_kind = EMU_KIND_ZX81;
+            commander_close();
+            const char *err = zx81_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_ZX81);
+                commander_set_status(err);
+            }
             emu_running = true;
             break;
+        }
         case 6: { // Microkey Primo (ROM from the pendrive, see primo/primo.h)
             emu_kind = EMU_KIND_PRIMO;
             const char *err = primo_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
@@ -891,7 +897,8 @@ int main(void) {
                            emu_kind == EMU_KIND_SG1000 || emu_kind == EMU_KIND_COLECO ||
                            emu_kind == EMU_KIND_MSX || emu_kind == EMU_KIND_SMS ||
                            emu_kind == EMU_KIND_JUPACE || emu_kind == EMU_KIND_CPC ||
-                           emu_kind == EMU_KIND_NES || emu_kind == EMU_KIND_A2600) {
+                           emu_kind == EMU_KIND_NES || emu_kind == EMU_KIND_A2600 ||
+                           emu_kind == EMU_KIND_ZX81) {
                     // Commander closed: clear its leftovers in the border
                     memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
                     memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
@@ -908,6 +915,10 @@ int main(void) {
                 a2600_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                     audio_buffers[audio_render_buf_idx],
                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_ZX81) {
+                zx81_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                   audio_buffers[audio_render_buf_idx],
+                                   (const uint8_t *)tvc_kbd_matrix);
             } else if (emu_kind == EMU_KIND_CPC) {
                 cpc_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                   audio_buffers[audio_render_buf_idx],

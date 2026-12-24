@@ -17,7 +17,7 @@ extern uint8_t emu_machine_ram_mem[];   // the same with a fixed address (faster
 uint8_t *emu_machine_ram(void);
 
 enum { EMU_OWNER_NONE = 0, EMU_OWNER_SPECTRUM, EMU_OWNER_GAMEBOY, EMU_OWNER_PRIMO, EMU_OWNER_HT1080Z,
-       EMU_OWNER_SG1000, EMU_OWNER_COLECO, EMU_OWNER_MSX, EMU_OWNER_SMS, EMU_OWNER_JUPACE, EMU_OWNER_CPC, EMU_OWNER_NES, EMU_OWNER_A2600 };
+       EMU_OWNER_SG1000, EMU_OWNER_COLECO, EMU_OWNER_MSX, EMU_OWNER_SMS, EMU_OWNER_JUPACE, EMU_OWNER_CPC, EMU_OWNER_NES, EMU_OWNER_A2600, EMU_OWNER_ZX81 };
 void emu_machine_ram_claim(int owner);
 int emu_machine_ram_owner(void);
 

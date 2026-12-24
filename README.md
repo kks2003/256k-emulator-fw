@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.21.0`** – 14 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.22.0`** – 15 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Sinclair ZX81, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -36,6 +36,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 | N | Nintendo NES | `.NES` | – | ⏳ |
 | G | Sega Game Gear | `.GG` | – | ⏳ |
 | J | Jupiter Ace | `.TAP` | `jupace.rom` | ⏳ |
+| Z | Sinclair ZX81 (16 kB) | `.P` `.P81` `.81` | `zx81.rom` | ⏳ |
 | A | Amstrad CPC 6128 | `.DSK` `.CDT` `.SNA` | `cpc6128.rom`, `amsdos.rom` | ⏳ |
 
 ✅ = a valódi kártyán kipróbálva, ⏳ = hoszt-tesztelve, a kártyás teszt még hátravan.
@@ -70,7 +71,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 │   ├── tvc_rom/              # TVC oldali menü (Z80, sjasmplus) és C fejléce
 │   ├── spectrum/             # Z80 mag, Spectrum 48K/128K, ULA, kazetta (TAP/TZX)
 │   ├── gameboy.c             # Game Boy (Peanut-GB + minigb_apu)
-│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/  nes/  a2600/
+│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/  nes/  a2600/  zx81/
 │   ├── m6502.c               # 6502 mag (NES, Atari 2600)
 │   ├── tms9918.c  sn76489.c  ay8912.c
 │   └── emu_mem.c  sysrom.c  usb_host.c
@@ -155,6 +156,15 @@ Az Atari Video Computer System (1977): 6507 processzor, a TIA kép- és hangchip
 - **Cartridge:** `.a26` / `.bin`, legfeljebb 64 kB; a bankváltót a firmware a méretből és a kódból ismeri fel: 2K, 4K, CommaVid, F8, F6, F4 (Superchip RAM-mal is), FA, E0, E7, FE, 3F, 3E, EF, F0, DPC (Pitfall II). Az ARM processzort tartalmazó mai cartridge-ek (DPC+, CDF) és a Supercharger kazetták nem mennek.
 - **Irányítás:** beépített botkormány = 1. játékos, külső = 2.; FIRE / É / X = tűz, **RETURN = RESET (start)**, SZÓKÖZ / Ű = SELECT (játékváltozat), 1 / 2 = az 1. / 2. játékos nehézsége, 3 = színes / fekete-fehér, P = botkormány vagy tekerő (paddle) – ilyenkor a botkormány bal / jobb forgatja a gombot, LOCK = Commander.
 - **Kép:** 160 pont széles kép 256-ra nyújtva, a 128 szín a TVC 16 színére kerekítve. Az amerikai (NTSC, 60 Hz) és az európai (PAL, 50 Hz) játékokat a firmware magától megkülönbözteti.
+
+### ⬛ Sinclair ZX81 (menü [Z])
+
+Sinclair ZX81 16 kB RAM-mal (50 Hz): Z80 3,25 MHz-en, a képet itt is maga a processzor rajzolja az ULA logikájával, ezért a FAST és a SLOW mód és a szoftveres trükkök is a valódi módon működnek. A ROM-ot a pendrive `/roms/zx81.rom` fájljából tölti (8 kB).
+
+- **ROM:** az [Open81](https://github.com/cheveron/open81) projekt GPL v2 licenccel közzétett forrásából fordítható; az eredmény bájtra egyezik az eredeti gép 2. változatú ROM-jával (MD5 `db398d4e4e93a6d4dee3bfe146918219`).
+- **Programok:** `.P` / `.81` / `.P81` a USB Commanderből (LOCK). A gép újraindul, magától beírja a `LOAD ""` parancsot, és a program azonnal betöltődik. Az önindítós programok elindulnak, a többinél `R` (RUN) és RETURN kell. Menteni (`SAVE`) nem lehet.
+- **Billentyűk:** egy gomb egy egész parancs, mint a valódi gépen (`P` = PRINT, `J` = LOAD…). RETURN = NEW LINE, DEL = RUBOUT, SHIFT + P = idézőjel, Á = GRAPHICS, Ű = FUNCTION, SZÓKÖZ = BREAK. A botkormány az 5 6 7 8 gombokat nyomja (a legtöbb játék ezeket használja), a tűz és az É a 0-t.
+- **Hang:** a gépnek nincs hangja; a ZonX-81 hangkártyát (AY-3-8910) használó programok szólnak.
 
 ### 🍄 Nintendo NES (menü [N])
 
@@ -255,6 +265,7 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | N | Nintendo NES |
 | G | Sega Game Gear |
 | J | Jupiter Ace |
+| Z | Sinclair ZX81 |
 | A | Amstrad CPC 6128 |
 | B / ESC | vissza a TVC BASIC-be |
 

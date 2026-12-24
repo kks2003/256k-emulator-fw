@@ -15,6 +15,7 @@
 #include "cpc/cpc.h"
 #include "nes/nes.h"
 #include "a2600/a2600.h"
+#include "zx81/zx81.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -84,6 +85,7 @@ static const commander_mode_info_t mode_info[COMMANDER_MODE_COUNT] = {
     [COMMANDER_MODE_CPC]      = { "AMSTRAD CPC",  ".DSK .CDT .SNA" },
     [COMMANDER_MODE_NES]      = { "NINTENDO NES", ".NES" },
     [COMMANDER_MODE_A2600]    = { "ATARI 2600",   ".A26 .BIN" },
+    [COMMANDER_MODE_ZX81]     = { "SINCLAIR ZX81", ".P .P81 .81" },
 };
 
 static bool is_listed_file(const char *name) {
@@ -636,13 +638,14 @@ static void load_selected_file(spectrum_t *spec) {
         return;
     }
     if (mode == COMMANDER_MODE_SG1000 || mode == COMMANDER_MODE_COLECO || mode == COMMANDER_MODE_MSX ||
-        mode == COMMANDER_MODE_A2600) {
+        mode == COMMANDER_MODE_A2600 || mode == COMMANDER_MODE_ZX81) {
         size_t size = 0;
         const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
         if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &size)) return;
         const char *err = (mode == COMMANDER_MODE_SG1000) ? sg1000_load_cart(file, size)
                         : (mode == COMMANDER_MODE_COLECO) ? coleco_load_cart(file, size)
                         : (mode == COMMANDER_MODE_A2600)  ? a2600_load_cart(file, size)
+                        : (mode == COMMANDER_MODE_ZX81)   ? zx81_load(file, size, full_path)
                                                           : msx_load_cart(file, size);
         if (err) {
             set_status("%s", err);

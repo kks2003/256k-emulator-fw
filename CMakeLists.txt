@@ -71,6 +71,7 @@ add_executable(256k-emulator-fw
     src/a2600/a2600.c
     src/a2600/a2600_cart.c
     src/a2600/tia.c
+    src/zx81/zx81.c
     src/primo/primo.c
     src/ht1080z/ht1080z.c
     orig-fw/tvc256kpp/psram.c
@@ -79,7 +80,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.21.0")
+pico_set_program_version(256k-emulator-fw "0.22.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
