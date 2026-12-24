@@ -51,12 +51,17 @@ static bool lock_latched = true;
 // Bits MSB first; "1" = 312 us high + 312 us low, "0" = 936 us + 936 us.
 // PTP layout: file = [0xFF][size lo][size hi] (size includes these 3 bytes),
 // then blocks [0x55 normal | 0xAA closing][len lo][len hi][len bytes].
-// The tape only runs while the Primo reads the tape input (LOAD), so there is
-// no need to press "play" at the right moment.
+// The tape only runs while the Primo waits for the tape input (LOAD), so there
+// is no need to press "play" at the right moment. The keyboard is on the same
+// ports (bit 0), so a read alone does not mean LOAD: the ROM polls one port
+// ~1500 times per frame for the tape, the keyboard scan steps through all 64
+// (at most ~120 repeated reads per frame).
 // -----------------------------------------------------------------------------
 #define TAPE_BIT1_HALF  780     // 312 us at 2.5 MHz
 #define TAPE_BIT0_HALF  2340    // 936 us
 #define TAPE_PAUSE      625000  // 0.25 s
+#define TAPE_POLL_START 400     // repeated reads of one port in a frame: LOAD
+#define TAPE_POLL_STOP  150     // fewer: LOAD is over
 
 enum { TP_IDLE, TP_PAUSE_PRE, TP_FILE_PILOT, TP_BLOCK_PILOT, TP_BLOCK_SYNC, TP_BLOCK_DATA,
        TP_PAUSE_POST, TP_END };
@@ -65,7 +70,8 @@ typedef struct {
     const uint8_t *data;
     uint32_t size;
     bool loaded, playing;
-    int read_this_frame;
+    int polls;              // repeated reads of one port in this frame
+    uint8_t last_port;
     uint32_t origin;        // absolute CPU cycle where tape time 0 is
     uint32_t paused_at;     // tape time when paused
     uint32_t seg_end;       // tape time where the current segment ends
@@ -174,10 +180,12 @@ static void tape_rewind(void) {
 }
 
 // Tape input level at absolute CPU cycle `now` (1 = input bit set)
-static uint8_t tape_input(uint32_t now) {
+static uint8_t tape_input(uint32_t now, uint8_t port) {
     if (!tape.loaded) return 1;
-    tape.read_this_frame++;
+    if (port == tape.last_port) tape.polls++;
+    tape.last_port = port;
     if (!tape.playing) {
+        if (tape.polls < TAPE_POLL_START) return 1;
         tape.playing = true;
         tape.origin = now - tape.paused_at;
     }
@@ -191,11 +199,11 @@ static uint8_t tape_input(uint32_t now) {
 }
 
 static void tape_end_frame(uint32_t now) {
-    if (tape.playing && tape.read_this_frame == 0) {
+    if (tape.playing && tape.polls < TAPE_POLL_STOP) {
         tape.playing = false;
         tape.paused_at = now - tape.origin;
     }
-    tape.read_this_frame = 0;
+    tape.polls = 0;
 }
 
 static bool tape_running(void) {
@@ -211,7 +219,7 @@ static uint8_t primo_in(z80_bus_t *bus, uint16_t port) {
     if (lo < 0x40) {
         uint8_t data = 0;
         if (bus->in_cycles < PRIMO_VBLANK_CYCLES) data |= 0x20;            // VBLANK
-        if (tape_input(p->frame_start + (uint32_t)bus->in_cycles)) data |= 0x04;
+        if (tape_input(p->frame_start + (uint32_t)bus->in_cycles, lo)) data |= 0x04;
         if ((p->keys >> (lo & 0x3F)) & 1) data |= 0x01;                    // key
         return data;
     }
