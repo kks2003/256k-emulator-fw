@@ -76,6 +76,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 │   ├── tms9918.c  sn76489.c  ay8912.c
 │   └── emu_mem.c  sysrom.c  usb_host.c
 ├── lib/                      # Peanut-GB, minigb_apu, C-BIOS, FatFs, LittleFS, TinyUSB, pico-pio-usb
+├── firmware/                 # a lefordított firmware (.uf2), flash-elésre kész
 ├── orig-fw/                  # az eredeti TVC256k++ firmware (1. slot)
 └── tools/                    # bin2c, a két firmware összefűzése, menüteszt Ep128web-ben
 ```
@@ -240,9 +241,11 @@ A fordítás kimenetei:
 
 ## ⚡ Flashelés a kártyára
 
+A lefordított, kártyán kipróbált firmware: [`firmware/256k-multi-fw-v0.22.2.uf2`](firmware/256k-multi-fw-v0.22.2.uf2) (a fájl oldalán a letöltés gombbal menthető). Fordítani nem kell hozzá semmit.
+
 1. Vedd ki a kártyát a TVC-ből és kösd össze a PC-vel USB-C kábelen keresztül.
 2. Helyezd BOOT módba (nyomd le a `BOOT` és `RST` gombokat, engedd fel a `RST`-t, majd a `BOOT`-ot).
-3. Másold rá a lefordított `.uf2` fájlt a megjelenő meghajtóra (vagy használd a `picotool` segédprogramot).
+3. Másold rá a letöltött `.uf2` fájlt a megjelenő meghajtóra (vagy használd a `picotool` segédprogramot).
 4. Tedd vissza a kártyát a TVC-be és kapcsold be a gépet.
 
 A TVC BASIC-ből az `EXT n` paranccsal jön elő a menü (`n` = a kártya foglalatának sorszáma, jobbról balra 0–3).

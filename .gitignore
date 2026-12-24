@@ -22,3 +22,6 @@ compile_commands.json
 # The original TVC256k++ firmware needs these upstream binaries to build
 !orig-fw/tvc256kpp/binaries/*.bin
 !orig-fw/menu-return/*.bin
+
+# The released firmware, ready to flash
+!firmware/*.uf2
