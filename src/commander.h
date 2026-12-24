@@ -39,6 +39,9 @@ int commander_mode(void);
 // Show a message on the Commander's status line (after commander_open_mode)
 void commander_set_status(const char *msg);
 
+// The Spectrum was started again: its saves are no longer named after the last file
+void commander_forget_title(void);
+
 void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix);
 void commander_render(uint8_t *framebuffer);
 

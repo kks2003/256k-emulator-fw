@@ -513,6 +513,7 @@ static void stop_audio(void) {
 // The emulators share the machine RAM (emu_mem.h): the Spectrum is set up
 // from scratch (ROM included) whenever it is started.
 static void restart_spectrum_model(spectrum_model_t model) {
+    commander_forget_title();
     spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
     spectrum_init_model(&spectrum, tvc_overlay_fb[fb_render_idx], model);
 }

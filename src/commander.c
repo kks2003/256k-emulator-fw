@@ -51,6 +51,7 @@ static int scroll_offset = 0;
 static int input_cooldown = 0;
 static bool lock_latched = false;
 static bool esc_latched = false;
+static bool save_latched = true;
 
 // Last load error (shown under the file list), empty if none
 static char status_msg[64] = "";
@@ -303,6 +304,7 @@ void commander_open(void) {
     // frame would close the Commander again. They re-arm on release.
     lock_latched = true;
     esc_latched = true;
+    save_latched = true;
     status_msg[0] = '\0';
     bool saved = cartsave_flush();      // the game's battery RAM, before another one is loaded
     reload_directory();
@@ -433,6 +435,79 @@ static void load_tape_or_program(const char *path, const char *name) {
     }
     status_msg[0] = '\0';
     commander_close();
+}
+
+// --- quick save of the Spectrum (M key): "Game 01.sna" next to the game ----------
+static char spectrum_title[48];         // name of the loaded file, without extension
+
+void commander_forget_title(void) {
+    spectrum_title[0] = '\0';
+}
+
+static void remember_title(const char *name) {
+    size_t n = strlen(name);
+    const char *dot = strrchr(name, '.');
+    if (dot) n = (size_t)(dot - name);
+    // a quick save that is loaded and saved again: "Game 01" is still "Game"
+    if (n > 3 && name[n - 3] == ' ' && name[n - 2] >= '0' && name[n - 2] <= '9' &&
+        name[n - 1] >= '0' && name[n - 1] <= '9') n -= 3;
+    if (n >= sizeof(spectrum_title)) {
+        n = sizeof(spectrum_title) - 1;
+        while (n > 0 && ((uint8_t)name[n] & 0xC0) == 0x80) n--;     // not inside a letter
+    }
+    memcpy(spectrum_title, name, n);
+    spectrum_title[n] = '\0';
+}
+
+static void quick_save(const spectrum_t *spec) {
+    if (!usb_is_drive_mounted()) {
+        set_status("Nincs pendrive csatlakoztatva");
+        return;
+    }
+    uint8_t *image = emu_psram(EMU_PSRAM_FILE);
+    if (!image) {
+        set_status("Nincs PSRAM a kártyán");
+        return;
+    }
+    size_t size = spectrum_save_sna(spec, image);
+    if (size == 0) {
+        set_status("Most nem menthető, próbáld újra");
+        return;
+    }
+
+    // the first free number
+    char name[sizeof(spectrum_title) + 8], path[sizeof(current_path) + sizeof(name)];
+    FIL fil;
+    FRESULT res = FR_EXIST;
+    size_t len = strlen(current_path);
+    const char *slash = (current_path[len - 1] == '/') ? "" : "/";
+    for (int i = 1; i <= 99 && res == FR_EXIST; i++) {
+        snprintf(name, sizeof(name), "%s %02d.sna", spectrum_title[0] ? spectrum_title : "Spectrum", i);
+        snprintf(path, sizeof(path), "%s%s%s", current_path, slash, name);
+        res = f_open(&fil, path, FA_WRITE | FA_CREATE_NEW);
+    }
+    if (res == FR_EXIST) {
+        set_status("Már van 99 mentés");
+        return;
+    }
+    if (res == FR_OK) {
+        for (size_t done = 0; done < size && res == FR_OK; ) {
+            UINT chunk = (UINT)((size - done) < sizeof(sna_buffer) ? (size - done) : sizeof(sna_buffer)), put = 0;
+            memcpy(sna_buffer, image + done, chunk);
+            res = f_write(&fil, sna_buffer, chunk, &put);
+            if (res == FR_OK && put != chunk) res = FR_DENIED;     // full
+            done += chunk;
+        }
+        FRESULT closed = f_close(&fil);
+        if (res == FR_OK) res = closed;
+        if (res != FR_OK) f_unlink(path);
+    }
+    if (res == FR_DENIED) set_status("Megtelt / írásvédett pendrive");
+    else if (res != FR_OK) set_status("Írási hiba (%d)", (int)res);
+    if (res != FR_OK) return;
+    snprintf(reselect, sizeof(reselect), "%s", name);
+    reload_directory();
+    set_status("Mentve: %s", name);
 }
 
 static void load_selected_file(spectrum_t *spec) {
@@ -584,6 +659,7 @@ static void load_selected_file(spectrum_t *spec) {
             set_status("%s", err);
             return;
         }
+        remember_title(file_name(selected_idx));
         status_msg[0] = '\0';
         commander_close();
         return;
@@ -599,6 +675,7 @@ static void load_selected_file(spectrum_t *spec) {
         set_status("%s", err);
         return;
     }
+    remember_title(file_name(selected_idx));
     status_msg[0] = '\0';
     commander_close();
 }
@@ -645,6 +722,18 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         }
     } else {
         esc_latched = false;
+    }
+
+    // M (row 7, bit 7): save the running Spectrum
+    if ((r7 & 0x80) && mode == COMMANDER_MODE_SPECTRUM) {
+        if (!save_latched) {
+            save_latched = true;
+            quick_save(spec);
+            input_cooldown = 12;
+            return;
+        }
+    } else {
+        save_latched = false;
     }
 
     if (input_cooldown > 0) {
@@ -934,7 +1023,9 @@ void commander_render(uint8_t *fb) {
     draw_text(fb, 1, row + 1, "FEL/LE: lép   BAL/JOBB: lapoz", TEXT_COLS, C_FRAME, C_BG);
     draw_text(fb, 1, row + 2, "RETURN/TŰZ: betölt ESC: vissza", TEXT_COLS, C_FRAME, C_BG);
 
-    // Status line (row 25): the last error, if any
-    draw_text(fb, 1, row + 3, "", TEXT_COLS, C_TEXT, C_BG);
-    draw_text(fb, 1, row + 4, status_msg, TEXT_COLS, C_ERROR, C_BG);
+    // Status line (row 25): the last error or the name of the save, if any
+    draw_text(fb, 1, row + 3, mode == COMMANDER_MODE_SPECTRUM ? "M: játékállás mentése (.SNA)" : "",
+              TEXT_COLS, C_FRAME, C_BG);
+    draw_text(fb, 1, row + 4, status_msg, TEXT_COLS,
+              strncmp(status_msg, "Mentve", 6) == 0 ? C_TITLE : C_ERROR, C_BG);
 }

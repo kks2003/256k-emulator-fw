@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.19.0`** – 13 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.20.0`** – 13 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -41,6 +41,8 @@ A TVC ebben a felállásban „retro terminálként” működik:
 ✅ = a valódi kártyán kipróbálva, ⏳ = hoszt-tesztelve, a kártyás teszt még hátravan.
 
 **Betöltés:** a futó gépben a **LOCK** nyitja meg a USB Commandert, amely csak az adott gép fájljait listázza. A Spectrum kazettáinál (`LOAD ""` / Tape Loader) és a CPC lemezeinél és kazettáinál (`RUN"név`, `|TAPE`) a firmware magától beírja a betöltő parancsot; a Primón (`LOAD`), a HT-1080Z-n (`CLOAD` / `SYSTEM`) és a Jupiter Ace-en (`LOAD név`, `0 0 BLOAD név`) a felhasználónak kell. A cartridge-ek és a snapshotok azonnal indulnak. A kazettás betöltés 8× gyorsítva fut. A CPC lemezre írt adat nem kerül vissza a pendrive-ra.
+
+**Spectrum gyorsmentés:** játék közben a **LOCK** megnyitja a Commandert, ott az **M** gomb elmenti a gép teljes állapotát az éppen látható mappába, a betöltött játék nevével és sorszámmal (`Játék 01.sna`, `Játék 02.sna` …). Folytatás: a mentett `.sna` betöltése. 48K és 128K módban is működik, a fájlt más Spectrum emulátorok is olvassák; magnós betöltés közben nem érdemes menteni, mert a szalag helyzete nem kerül bele.
 
 **Játékmentés (Game Boy, Master System, Game Gear, NES):** az elemes memóriájú cartridge-ek mentése a ROM mellé kerül, azonos névvel, `.sav` kiterjesztéssel (`Játék.gb` → `Játék.sav`), és a játék következő betöltésekor magától visszatöltődik. A firmware kb. 2–4 másodperccel azután ír, hogy a játék befejezte a mentést, valamint LOCK, ALT + ESC és RESET esetén; kikapcsolás előtt ezt várd meg. Az új mentés előbb `.sv~` néven készül el, így írás közbeni áramszünetnél a régi megmarad. Részletek: [`src/cartsave.h`](src/cartsave.h).
 
