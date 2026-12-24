@@ -8,6 +8,7 @@
 #include "emu_mem.h"
 #include "sn76489.h"
 #include "commander.h"
+#include "cartsave.h"
 
 #include <string.h>
 
@@ -18,7 +19,8 @@
 
 // Machine RAM layout (emu_mem.h)
 #define SMS_RAM_OFF      0x00000    // 8 kB work RAM (0xC000-0xFFFF, mirrored)
-#define SMS_CARTRAM_OFF  0x02000    // 32 kB cartridge RAM (battery RAM, not saved)
+#define SMS_CARTRAM_OFF  0x02000    // 32 kB cartridge RAM (battery RAM, see cartsave.h)
+#define SMS_CARTRAM_SIZE 0x08000
 #define SMS_VRAM_OFF     0x10000    // 16 kB video RAM
 
 #define SMS_ROM_MAX      (512u << 10)
@@ -63,6 +65,7 @@ static void map_banks(void) {
     if (!sms.codemasters && (sms.mapper[0] & 0x08)) {                  // cartridge RAM
         uint8_t *cr = ram + SMS_CARTRAM_OFF + ((sms.mapper[0] & 0x04) ? 0x4000 : 0);
         z80bus_map(&sms.bus, 0x8000, 0x4000, cr, cr);
+        cartsave_sms.touched = true;
     } else {
         z80bus_map(&sms.bus, 0x8000, 0x4000, bank_ptr(sms.mapper[3]), NULL);
     }
@@ -143,7 +146,18 @@ const char *sms_load_cart(const uint8_t *rom, size_t size, bool game_gear) {
     rom_banks = (size + 0x3FFF) / 0x4000;
     cart_loaded = true;
     cart_gg = game_gear;
+    memset(emu_machine_ram() + SMS_CARTRAM_OFF, 0, SMS_CARTRAM_SIZE);   // (kept by a restart)
     return sms_start(game_gear, NULL, NULL);
+}
+
+void sms_eject(void) {
+    cart_loaded = false;
+    ready = false;
+}
+
+uint8_t *sms_battery_ram(size_t *size) {
+    *size = SMS_CARTRAM_SIZE;
+    return emu_machine_ram() + SMS_CARTRAM_OFF;
 }
 
 const char *sms_start(bool game_gear, uint8_t *fb0, uint8_t *fb1) {
@@ -155,7 +169,6 @@ const char *sms_start(bool game_gear, uint8_t *fb0, uint8_t *fb1) {
     uint8_t *ram = emu_machine_ram();
     memset(&sms, 0, sizeof(sms));
     memset(ram + SMS_RAM_OFF, 0, 0x2000);
-    memset(ram + SMS_CARTRAM_OFF, 0, 0x8000);
     sms_vdp_init(&sms.vdp, ram + SMS_VRAM_OFF, game_gear);
     sn76489_init(&sms.psg, SMS_CLOCK, SMS_CYCLES_PER_FRAME);
     sn76489_set_sega(&sms.psg);
@@ -238,6 +251,8 @@ void sms_run_tvc_frame(uint8_t *fb, uint32_t *audio_buf, const uint8_t *tvc_matr
         int target = (line + 1) * SMS_CYCLES_PER_LINE;
         if (target > done) done += Z80Emulate(&sms.cpu, target - done, &sms);
     }
+
+    if (!sms.codemasters && (sms.mapper[0] & 0x08)) cartsave_sms.touched = true;   // still mapped
 
     sn76489_end_frame(&sms.psg, sms.psg_buf);
     if (audio_buf) {

@@ -3,6 +3,7 @@
 #include "ff.h"
 #include "spectrum.h"
 #include "gameboy.h"
+#include "cartsave.h"
 #include "emu_mem.h"
 #include "primo/primo.h"
 #include "ht1080z/ht1080z.h"
@@ -12,28 +13,47 @@
 #include "sms/sms.h"
 #include "jupace/jupace.h"
 #include "cpc/cpc.h"
+#include "nes/nes.h"
+#include "a2600/a2600.h"
+#include "zx81/zx81.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
 
 extern const uint8_t sinclair_48k_rom[];
 
-#define MAX_FILES 128
+#define MAX_FILES 2000      // per folder
 #define VISIBLE_FILES 16
 
 static bool active = false;
 static char current_path[128] = "0:/";
 // Full (long) file names: a name cut to the display width can't be opened.
 #define MAX_NAME_LEN 96
-static char file_names[MAX_FILES][MAX_NAME_LEN];
-static bool is_directory[MAX_FILES];
+// The names are in PSRAM, in the order of the drive; entries[] holds their
+// numbers in the order of the list.
+#define ENTRY_DIR 0x8000u
+_Static_assert(MAX_FILES * MAX_NAME_LEN <= EMU_PSRAM_DIR_MAX, "file list too long");
+static uint16_t entries[MAX_FILES];
 static int file_count = 0;
+
+static char *name_slot(uint16_t entry) {
+    return (char *)emu_psram(EMU_PSRAM_DIR) + (size_t)(entry & ~ENTRY_DIR) * MAX_NAME_LEN;
+}
+static const char *file_name(int idx) { return name_slot(entries[idx]); }
+static bool is_directory(int idx) { return (entries[idx] & ENTRY_DIR) != 0; }
+
+static void add_entry(const char *name, bool dir) {
+    entries[file_count] = (uint16_t)(file_count | (dir ? ENTRY_DIR : 0));
+    strcpy(name_slot(entries[file_count]), name);
+    file_count++;
+}
 static int selected_idx = 0;
 static int scroll_offset = 0;
 
 static int input_cooldown = 0;
 static bool lock_latched = false;
 static bool esc_latched = false;
+static bool save_latched = true;
 
 // Last load error (shown under the file list), empty if none
 static char status_msg[64] = "";
@@ -63,6 +83,9 @@ static const commander_mode_info_t mode_info[COMMANDER_MODE_COUNT] = {
     [COMMANDER_MODE_GG]       = { "GAME GEAR",    ".GG" },
     [COMMANDER_MODE_JUPACE]   = { "JUPITER ACE",  ".TAP" },
     [COMMANDER_MODE_CPC]      = { "AMSTRAD CPC",  ".DSK .CDT .SNA" },
+    [COMMANDER_MODE_NES]      = { "NINTENDO NES", ".NES" },
+    [COMMANDER_MODE_A2600]    = { "ATARI 2600",   ".A26 .BIN" },
+    [COMMANDER_MODE_ZX81]     = { "SINCLAIR ZX81", ".P .P81 .81" },
 };
 
 static bool is_listed_file(const char *name) {
@@ -88,7 +111,12 @@ static void set_status(const char *fmt, ...) {
 // Bounce buffer for copying files from the pendrive into PSRAM: every file
 // (snapshot, ROM, tape, program) is loaded into PSRAM first (emu_mem.h)
 #define BOUNCE_SIZE 4096
-static uint8_t sna_buffer[BOUNCE_SIZE];
+static uint8_t sna_buffer[BOUNCE_SIZE] __attribute__((aligned(4)));
+
+uint8_t *commander_bounce_buffer(size_t *size) {
+    *size = sizeof(sna_buffer);
+    return sna_buffer;
+}
 
 static bool has_extension(const char *name, const char *ext) {
     size_t nl = strlen(name);
@@ -138,22 +166,51 @@ static int name_cmp(const char *a, const char *b) {
     }
 }
 
-// Folders first ("..", then A-Z), then files A-Z (insertion sort, max 128)
+// Folders first ("..", then A-Z), then files A-Z
+static bool entry_before(uint16_t a, uint16_t b) {
+    if ((a ^ b) & ENTRY_DIR) return (a & ENTRY_DIR) != 0;
+    const char *na = name_slot(a), *nb = name_slot(b);
+    bool ua = strcmp(na, "..") == 0, ub = strcmp(nb, "..") == 0;
+    if (ua || ub) return ua && !ub;
+    int c = name_cmp(na, nb);
+    return c ? c < 0 : a < b;           // equal: as they come on the drive
+}
+
+static void sift_down(int root, int count) {
+    for (;;) {
+        int child = 2 * root + 1;
+        if (child >= count) return;
+        if (child + 1 < count && entry_before(entries[child], entries[child + 1])) child++;
+        if (!entry_before(entries[root], entries[child])) return;
+        uint16_t t = entries[root];
+        entries[root] = entries[child];
+        entries[child] = t;
+        root = child;
+    }
+}
+
+// Heap sort of the entry numbers; the names stay where they are
 static void sort_entries(void) {
-    static char tmp[MAX_NAME_LEN];
-    for (int i = 1; i < file_count; i++) {
-        bool dir = is_directory[i];
-        if (strcmp(file_names[i], "..") == 0) continue;
-        strcpy(tmp, file_names[i]);
-        int j = i - 1;
-        while (j >= 0 && strcmp(file_names[j], "..") != 0 &&
-               (is_directory[j] == dir ? name_cmp(file_names[j], tmp) > 0 : !is_directory[j])) {
-            strcpy(file_names[j + 1], file_names[j]);
-            is_directory[j + 1] = is_directory[j];
-            j--;
-        }
-        strcpy(file_names[j + 1], tmp);
-        is_directory[j + 1] = dir;
+    for (int i = file_count / 2 - 1; i >= 0; i--) sift_down(i, file_count);
+    for (int n = file_count - 1; n > 0; n--) {
+        uint16_t t = entries[0];
+        entries[0] = entries[n];
+        entries[n] = t;
+        sift_down(0, n);
+    }
+}
+
+// Put the bar on an entry (the file loaded last, the folder just left)
+static char reselect[MAX_NAME_LEN] = "";
+
+static void select_by_name(const char *name) {
+    for (int i = 0; name[0] && i < file_count; i++) {
+        if (strcmp(file_name(i), name) != 0) continue;
+        selected_idx = i;
+        if (i >= VISIBLE_FILES) scroll_offset = i - VISIBLE_FILES / 2;
+        if (scroll_offset > file_count - VISIBLE_FILES) scroll_offset = file_count - VISIBLE_FILES;
+        if (scroll_offset < 0) scroll_offset = 0;
+        return;
     }
 }
 
@@ -165,6 +222,11 @@ static void reload_directory(void) {
     scroll_offset = 0;
 
     if (!usb_is_drive_mounted()) {
+        return;
+    }
+
+    if (!emu_psram_ok()) {
+        set_status("Nincs PSRAM a kártyán");
         return;
     }
 
@@ -188,9 +250,7 @@ static void reload_directory(void) {
 
     // Add parent directory option if not at root
     if (strcmp(current_path, "0:/") != 0 && strcmp(current_path, "0:") != 0) {
-        strcpy(file_names[file_count], "..");
-        is_directory[file_count] = true;
-        file_count++;
+        add_entry("..", true);
     }
 
     // First pass: list directories
@@ -202,9 +262,7 @@ static void reload_directory(void) {
         if (strlen(fno.fname) >= MAX_NAME_LEN) continue; // could not be opened again
 
         if (fno.fattrib & AM_DIR) {
-            strcpy(file_names[file_count], fno.fname);
-            is_directory[file_count] = true;
-            file_count++;
+            add_entry(fno.fname, true);
         }
     }
 
@@ -219,15 +277,14 @@ static void reload_directory(void) {
 
         if (!(fno.fattrib & AM_DIR)) {
             if (is_listed_file(fno.fname)) {
-                strcpy(file_names[file_count], fno.fname);
-                is_directory[file_count] = false;
-                file_count++;
+                add_entry(fno.fname, false);
             }
         }
     }
 
     f_closedir(&dir);
     sort_entries();
+    select_by_name(reselect);
 }
 
 void commander_init(void) {
@@ -251,8 +308,11 @@ void commander_open(void) {
     // frame would close the Commander again. They re-arm on release.
     lock_latched = true;
     esc_latched = true;
+    save_latched = true;
     status_msg[0] = '\0';
+    bool saved = cartsave_flush();      // the game's battery RAM, before another one is loaded
     reload_directory();
+    if (!saved) set_status("A játékmentés nem sikerült!");
 }
 
 void commander_close(void) {
@@ -325,9 +385,18 @@ static bool load_file_to_psram(const char *path, uint8_t *dst, size_t max_size, 
 static void load_gameboy_rom(const char *path) {
     size_t max_size = 0, size = 0;
     uint8_t *dst = gameboy_rom_buffer(&max_size);
+    cartsave_detach(&cartsave_gb);
+    cartsave_detach(&cartsave_nes);     // (the NES cartridge uses the same PSRAM area)
+    nes_eject();
+    gameboy_eject();                    // its ROM is overwritten now
     if (!load_file_to_psram(path, dst, max_size, &size)) return;
 
     const char *err = gameboy_start(size);
+    if (!err) {
+        size_t ram_size = 0;
+        uint8_t *ram = gameboy_battery_ram(&ram_size);
+        err = cartsave_attach(&cartsave_gb, path, ram, ram_size, false);
+    }
     if (err) {
         set_status("%s", err);
         return;
@@ -372,14 +441,88 @@ static void load_tape_or_program(const char *path, const char *name) {
     commander_close();
 }
 
+// --- quick save of the Spectrum (M key): "Game 01.sna" next to the game ----------
+static char spectrum_title[48];         // name of the loaded file, without extension
+
+void commander_forget_title(void) {
+    spectrum_title[0] = '\0';
+}
+
+static void remember_title(const char *name) {
+    size_t n = strlen(name);
+    const char *dot = strrchr(name, '.');
+    if (dot) n = (size_t)(dot - name);
+    // a quick save that is loaded and saved again: "Game 01" is still "Game"
+    if (n > 3 && name[n - 3] == ' ' && name[n - 2] >= '0' && name[n - 2] <= '9' &&
+        name[n - 1] >= '0' && name[n - 1] <= '9') n -= 3;
+    if (n >= sizeof(spectrum_title)) {
+        n = sizeof(spectrum_title) - 1;
+        while (n > 0 && ((uint8_t)name[n] & 0xC0) == 0x80) n--;     // not inside a letter
+    }
+    memcpy(spectrum_title, name, n);
+    spectrum_title[n] = '\0';
+}
+
+static void quick_save(const spectrum_t *spec) {
+    if (!usb_is_drive_mounted()) {
+        set_status("Nincs pendrive csatlakoztatva");
+        return;
+    }
+    uint8_t *image = emu_psram(EMU_PSRAM_FILE);
+    if (!image) {
+        set_status("Nincs PSRAM a kártyán");
+        return;
+    }
+    size_t size = spectrum_save_sna(spec, image);
+    if (size == 0) {
+        set_status("Most nem menthető, próbáld újra");
+        return;
+    }
+
+    // the first free number
+    char name[sizeof(spectrum_title) + 8], path[sizeof(current_path) + sizeof(name)];
+    FIL fil;
+    FRESULT res = FR_EXIST;
+    size_t len = strlen(current_path);
+    const char *slash = (current_path[len - 1] == '/') ? "" : "/";
+    for (int i = 1; i <= 99 && res == FR_EXIST; i++) {
+        snprintf(name, sizeof(name), "%s %02d.sna", spectrum_title[0] ? spectrum_title : "Spectrum", i);
+        snprintf(path, sizeof(path), "%s%s%s", current_path, slash, name);
+        res = f_open(&fil, path, FA_WRITE | FA_CREATE_NEW);
+    }
+    if (res == FR_EXIST) {
+        set_status("Már van 99 mentés");
+        return;
+    }
+    if (res == FR_OK) {
+        for (size_t done = 0; done < size && res == FR_OK; ) {
+            UINT chunk = (UINT)((size - done) < sizeof(sna_buffer) ? (size - done) : sizeof(sna_buffer)), put = 0;
+            memcpy(sna_buffer, image + done, chunk);
+            res = f_write(&fil, sna_buffer, chunk, &put);
+            if (res == FR_OK && put != chunk) res = FR_DENIED;     // full
+            done += chunk;
+        }
+        FRESULT closed = f_close(&fil);
+        if (res == FR_OK) res = closed;
+        if (res != FR_OK) f_unlink(path);
+    }
+    if (res == FR_DENIED) set_status("Megtelt / írásvédett pendrive");
+    else if (res != FR_OK) set_status("Írási hiba (%d)", (int)res);
+    if (res != FR_OK) return;
+    snprintf(reselect, sizeof(reselect), "%s", name);
+    reload_directory();
+    set_status("Mentve: %s", name);
+}
+
 static void load_selected_file(spectrum_t *spec) {
     if (file_count == 0 || selected_idx >= file_count) return;
 
-    if (is_directory[selected_idx]) {
+    if (is_directory(selected_idx)) {
         // Directory navigation
-        if (strcmp(file_names[selected_idx], "..") == 0) {
+        if (strcmp(file_name(selected_idx), "..") == 0) {
             // Go to parent directory
             char *last_slash = strrchr(current_path, '/');
+            if (last_slash) snprintf(reselect, sizeof(reselect), "%s", last_slash + 1);
             if (last_slash && last_slash != current_path + 2) {
                 *last_slash = '\0';
             } else {
@@ -389,43 +532,45 @@ static void load_selected_file(spectrum_t *spec) {
             // Append subdirectory (only if the path still fits)
             size_t len = strlen(current_path);
             bool need_slash = (current_path[len - 1] != '/');
-            if (len + need_slash + strlen(file_names[selected_idx]) >= sizeof(current_path)) {
+            if (len + need_slash + strlen(file_name(selected_idx)) >= sizeof(current_path)) {
                 set_status("Túl hosszú útvonal");
                 return;
             }
             if (need_slash) {
                 strcat(current_path, "/");
             }
-            strcat(current_path, file_names[selected_idx]);
+            strcat(current_path, file_name(selected_idx));
+            reselect[0] = '\0';
         }
         status_msg[0] = '\0';
         reload_directory();
         return;
     }
 
-    // Load snapshot (.SNA = 48K snapshot, .Z80 = v1/v2/v3 48K snapshot)
+    strcpy(reselect, file_name(selected_idx));      // the bar comes back here
+
     char full_path[sizeof(current_path) + MAX_NAME_LEN + 2];
     size_t plen = strlen(current_path);
     snprintf(full_path, sizeof(full_path), "%s%s%s", current_path,
              (plen > 0 && current_path[plen - 1] == '/') ? "" : "/",
-             file_names[selected_idx]);
+             file_name(selected_idx));
 
     if (mode == COMMANDER_MODE_GAMEBOY) {
         load_gameboy_rom(full_path);
         return;
     }
     if (mode == COMMANDER_MODE_PRIMO || mode == COMMANDER_MODE_HT1080Z) {
-        load_tape_or_program(full_path, file_names[selected_idx]);
+        load_tape_or_program(full_path, file_name(selected_idx));
         return;
     }
     if (mode == COMMANDER_MODE_CPC) {
         size_t size = 0;
         const char *err;
-        if (has_extension(file_names[selected_idx], ".dsk")) {
+        if (has_extension(file_name(selected_idx), ".dsk")) {
             // the disk image stays in PSRAM (tape area: the CPC has no tape here)
             if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
             err = cpc_insert_disk(emu_psram(EMU_PSRAM_TAPE), size);
-        } else if (has_extension(file_names[selected_idx], ".cdt")) {
+        } else if (has_extension(file_name(selected_idx), ".cdt")) {
             if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
             err = cpc_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
         } else {
@@ -452,11 +597,18 @@ static void load_selected_file(spectrum_t *spec) {
         commander_close();
         return;
     }
-    if (mode == COMMANDER_MODE_SMS || mode == COMMANDER_MODE_GG) {
-        size_t size = 0;
-        const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
-        if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &size)) return;
-        const char *err = sms_load_cart(file, size, mode == COMMANDER_MODE_GG);
+    if (mode == COMMANDER_MODE_NES) {
+        size_t max_size = 0, size = 0;
+        cartsave_detach(&cartsave_nes);
+        nes_eject();                    // its ROM is overwritten now
+        uint8_t *dst = nes_rom_buffer(&max_size);
+        if (!load_file_to_psram(full_path, dst, max_size, &size)) return;
+        const char *err = nes_load_cart(size);
+        if (!err) {
+            size_t ram_size = 0;
+            uint8_t *ram = nes_battery_ram(&ram_size);
+            err = cartsave_attach(&cartsave_nes, full_path, ram, ram_size, true);
+        }
         if (err) {
             set_status("%s", err);
             return;
@@ -465,12 +617,35 @@ static void load_selected_file(spectrum_t *spec) {
         commander_close();
         return;
     }
-    if (mode == COMMANDER_MODE_SG1000 || mode == COMMANDER_MODE_COLECO || mode == COMMANDER_MODE_MSX) {
+    if (mode == COMMANDER_MODE_SMS || mode == COMMANDER_MODE_GG) {
+        size_t size = 0;
+        const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
+        cartsave_detach(&cartsave_sms);
+        sms_eject();                    // its ROM is overwritten now
+        if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &size)) return;
+        const char *err = sms_load_cart(file, size, mode == COMMANDER_MODE_GG);
+        if (!err) {
+            size_t ram_size = 0;
+            uint8_t *ram = sms_battery_ram(&ram_size);
+            err = cartsave_attach(&cartsave_sms, full_path, ram, ram_size, true);
+        }
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
+        return;
+    }
+    if (mode == COMMANDER_MODE_SG1000 || mode == COMMANDER_MODE_COLECO || mode == COMMANDER_MODE_MSX ||
+        mode == COMMANDER_MODE_A2600 || mode == COMMANDER_MODE_ZX81) {
         size_t size = 0;
         const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
         if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &size)) return;
         const char *err = (mode == COMMANDER_MODE_SG1000) ? sg1000_load_cart(file, size)
                         : (mode == COMMANDER_MODE_COLECO) ? coleco_load_cart(file, size)
+                        : (mode == COMMANDER_MODE_A2600)  ? a2600_load_cart(file, size)
+                        : (mode == COMMANDER_MODE_ZX81)   ? zx81_load(file, size, full_path)
                                                           : msx_load_cart(file, size);
         if (err) {
             set_status("%s", err);
@@ -482,15 +657,16 @@ static void load_selected_file(spectrum_t *spec) {
     }
 
     // Spectrum tape (.TAP / .TZX): stays in PSRAM, loads with LOAD ""
-    if (has_extension(file_names[selected_idx], ".tap") || has_extension(file_names[selected_idx], ".tzx")) {
+    if (has_extension(file_name(selected_idx), ".tap") || has_extension(file_name(selected_idx), ".tzx")) {
         size_t size = 0;
         if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
         const char *err = spectrum_insert_tape(spec, emu_psram(EMU_PSRAM_TAPE), size,
-                                               has_extension(file_names[selected_idx], ".tzx"));
+                                               has_extension(file_name(selected_idx), ".tzx"));
         if (err) {
             set_status("%s", err);
             return;
         }
+        remember_title(file_name(selected_idx));
         status_msg[0] = '\0';
         commander_close();
         return;
@@ -501,11 +677,12 @@ static void load_selected_file(spectrum_t *spec) {
     const uint8_t *file = emu_psram(EMU_PSRAM_FILE);
     if (!load_file_to_psram(full_path, (uint8_t *)file, EMU_PSRAM_FILE_MAX, &fsize)) return;
     const char *err = spectrum_load_snapshot(spec, file, fsize,
-                                             has_extension(file_names[selected_idx], ".sna"));
+                                             has_extension(file_name(selected_idx), ".sna"));
     if (err) {
         set_status("%s", err);
         return;
     }
+    remember_title(file_name(selected_idx));
     status_msg[0] = '\0';
     commander_close();
 }
@@ -552,6 +729,18 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         }
     } else {
         esc_latched = false;
+    }
+
+    // M (row 7, bit 7): save the running Spectrum
+    if ((r7 & 0x80) && mode == COMMANDER_MODE_SPECTRUM) {
+        if (!save_latched) {
+            save_latched = true;
+            quick_save(spec);
+            input_cooldown = 12;
+            return;
+        }
+    } else {
+        save_latched = false;
     }
 
     if (input_cooldown > 0) {
@@ -741,16 +930,16 @@ static void draw_line(uint8_t *fb, int cy, uint8_t fg, uint8_t bg) {
 // One list row: "> name............ EXT"
 static void draw_entry(uint8_t *fb, int row, int idx) {
     bool sel = (idx == selected_idx);
-    bool dir = is_directory[idx];
+    bool dir = is_directory(idx);
     uint8_t bg = sel ? C_SEL_BG : C_BG;
     uint8_t fg = sel ? C_SEL_FG : (dir ? C_TITLE : C_TEXT);
     uint8_t fg_ext = sel ? C_SEL_FG : C_DIM;
 
     uint8_t g[MAX_NAME_LEN];
-    int n = to_glyphs(file_names[idx], g, MAX_NAME_LEN);
+    int n = to_glyphs(file_name(idx), g, MAX_NAME_LEN);
     const char *ext = "";
     char ext_buf[5];
-    if (strcmp(file_names[idx], "..") == 0) {
+    if (strcmp(file_name(idx), "..") == 0) {
         n = to_glyphs("..  (feljebb)", g, MAX_NAME_LEN);
     } else if (dir) {
         ext = "DIR";
@@ -841,7 +1030,9 @@ void commander_render(uint8_t *fb) {
     draw_text(fb, 1, row + 1, "FEL/LE: lép   BAL/JOBB: lapoz", TEXT_COLS, C_FRAME, C_BG);
     draw_text(fb, 1, row + 2, "RETURN/TŰZ: betölt ESC: vissza", TEXT_COLS, C_FRAME, C_BG);
 
-    // Status line (row 25): the last error, if any
-    draw_text(fb, 1, row + 3, "", TEXT_COLS, C_TEXT, C_BG);
-    draw_text(fb, 1, row + 4, status_msg, TEXT_COLS, C_ERROR, C_BG);
+    // Status line (row 25): the last error or the name of the save, if any
+    draw_text(fb, 1, row + 3, mode == COMMANDER_MODE_SPECTRUM ? "M: játékállás mentése (.SNA)" : "",
+              TEXT_COLS, C_FRAME, C_BG);
+    draw_text(fb, 1, row + 4, status_msg, TEXT_COLS,
+              strncmp(status_msg, "Mentve", 6) == 0 ? C_TITLE : C_ERROR, C_BG);
 }

@@ -24,12 +24,13 @@ project(256k-emulator-fw C CXX ASM)
 
 set(PICO_TINYUSB_PATH "${CMAKE_CURRENT_LIST_DIR}/lib/tinyusb-new" CACHE INTERNAL "")
 
+pico_sdk_init()
+
+# Only the original firmware uses it (orig-fw/tvc256kpp.cmake)
 set(LITTLEFS_SRC
     ${CMAKE_CURRENT_LIST_DIR}/lib/littlefs/lfs.c
     ${CMAKE_CURRENT_LIST_DIR}/lib/littlefs/lfs_util.c
 )
-
-pico_sdk_init()
 
 add_subdirectory(lib/fatfs)
 add_subdirectory(lib/pico-pio-usb)
@@ -60,15 +61,26 @@ add_executable(256k-emulator-fw
     src/coleco/coleco.c
     src/msx/msx.c
     src/sysrom.c
+    src/cartsave.c
+    src/nes/nes.c
+    src/nes/nes_cpu.c
+    src/nes/nes_ppu.c
+    src/nes/nes_apu.c
+    src/nes/nes_mapper.c
+    src/m6502.c
+    src/a2600/a2600.c
+    src/a2600/a2600_cart.c
+    src/a2600/tia.c
+    src/zx81/zx81.c
     src/primo/primo.c
     src/ht1080z/ht1080z.c
     orig-fw/tvc256kpp/psram.c
     ${PICO_TINYUSB_PATH}/src/portable/raspberrypi/pio_usb/hcd_pio_usb.c
-    ${LITTLEFS_SRC}
+    src/lfs_none.c                      # in place of LittleFS
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.17.12")
+pico_set_program_version(256k-emulator-fw "0.22.2")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 

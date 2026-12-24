@@ -1,5 +1,6 @@
 #include "gameboy.h"
 #include "commander.h"
+#include "cartsave.h"
 #include "emu_mem.h"
 
 #include <string.h>
@@ -105,7 +106,10 @@ static uint8_t gb_cart_ram_read(struct gb_s *g, const uint_fast32_t addr) {
 
 static void gb_cart_ram_write(struct gb_s *g, const uint_fast32_t addr, const uint8_t val) {
     (void)g;
-    if (addr < cart_ram_size) cart_ram[addr] = val;
+    if (addr < cart_ram_size) {
+        cart_ram[addr] = val;
+        cartsave_gb.touched = true;
+    }
 }
 
 static void gb_error(struct gb_s *g, const enum gb_error_e err, const uint16_t addr) {
@@ -146,13 +150,36 @@ bool gameboy_has_rom(void) {
     return rom_loaded && emu_machine_ram_owner() == EMU_OWNER_GAMEBOY;
 }
 
+static const char *start_rom(size_t rom_size, bool new_cart);
+
 const char *gameboy_resume(void) {
     if (gameboy_has_rom()) return NULL;
     if (last_rom_size == 0) return "Nincs betöltött GB ROM";
-    return gameboy_start(last_rom_size);
+    return start_rom(last_rom_size, false);
 }
 
 const char *gameboy_start(size_t rom_size) {
+    return start_rom(rom_size, true);
+}
+
+void gameboy_eject(void) {
+    rom_loaded = false;
+    last_rom_size = 0;
+}
+
+uint8_t *gameboy_battery_ram(size_t *size) {
+    // cartridge types (header 0x147) with a battery
+    static const uint8_t battery[] = { 0x03, 0x06, 0x09, 0x0D, 0x0F, 0x10, 0x13, 0x1B, 0x1E, 0x22, 0xFF };
+    *size = cart_ram_size;
+    if (!rom_loaded || cart_ram_size == 0) return NULL;
+    for (size_t i = 0; i < sizeof(battery); i++) {
+        if (rom[0x147] == battery[i]) return cart_ram;
+    }
+    return NULL;
+}
+
+// new_cart: false = the same cartridge again, its RAM keeps its contents
+static const char *start_rom(size_t rom_size, bool new_cart) {
     gbp = (struct gb_s *)emu_machine_ram();
     emu_machine_ram_claim(EMU_OWNER_GAMEBOY);
     last_rom_size = 0;
@@ -175,7 +202,7 @@ const char *gameboy_start(size_t rom_size) {
         return "Túl nagy cartridge RAM";
     }
     cart_ram_size = save_size;
-    memset(cart_ram, 0xFF, cart_ram_size);
+    if (new_cart) memset(cart_ram, 0xFF, cart_ram_size);
 
     gb_init_lcd(&gb, gb_lcd_draw_line);
     minigb_apu_audio_init(&apu);
@@ -193,7 +220,7 @@ void gameboy_draw_border(uint8_t *fb) {
 }
 
 static void update_joypad(const uint8_t *m) {
-    uint8_t r2 = m[2], r5 = m[5], r6 = m[6], r7 = m[7];
+    uint8_t r5 = m[5], r6 = m[6], r7 = m[7];
     uint8_t joy = m[8] | m[9]; // built-in / external joystick rows
     uint8_t pressed = 0;
 
@@ -202,7 +229,7 @@ static void update_joypad(const uint8_t *m) {
     if (joy & 0x40) pressed |= JOYPAD_LEFT;
     if (joy & 0x20) pressed |= JOYPAD_RIGHT;
     if ((joy & 0x08) || (r5 & 0x40) || (r6 & 0x04)) pressed |= JOYPAD_A;      // FIRE, É, X
-    if ((joy & 0x10) || (r5 & 0x08) || (r2 & 0x10)) pressed |= JOYPAD_B;      // ACC, Á, Z
+    if ((joy & 0x10) || (r5 & 0x08) || (r6 & 0x40)) pressed |= JOYPAD_B;      // ACC, Á, Y
     if (r5 & 0x10) pressed |= JOYPAD_START;                                   // RETURN
     if ((r7 & 0x20) || (r5 & 0x20)) pressed |= JOYPAD_SELECT;                 // SPACE, Ű
 

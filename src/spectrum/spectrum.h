@@ -94,6 +94,12 @@ bool spectrum_load_sna(spectrum_t *spec, const uint8_t *sna_data, size_t size); 
 // Returns NULL on success, otherwise a short error text.
 const char *spectrum_load_snapshot(spectrum_t *spec, const uint8_t *data, size_t size, bool is_sna);
 
+// Save the running machine as a .SNA (48K or 128K format). out needs
+// SPECTRUM_SNA_MAX bytes; returns the size, 0 if it cannot be saved right now
+// (48K: the program counter goes to the stack, which must be in RAM).
+#define SPECTRUM_SNA_MAX 147487
+size_t spectrum_save_sna(const spectrum_t *spec, uint8_t *out);
+
 // Load a 48K .Z80 snapshot (v1, v2, v3; compressed or not).
 // Returns NULL on success, otherwise a short (<= 28 char) error text.
 const char *spectrum_load_z80(spectrum_t *spec, const uint8_t *data, size_t size);

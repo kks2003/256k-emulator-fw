@@ -11,13 +11,13 @@
 // -----------------------------------------------------------------------------
 // The cartridge ROM is loaded from the USB pendrive (USB Commander, .gb/.gbc)
 // into the card's 8 MB PSRAM and read through the cached XIP window. Cartridge
-// RAM lives in PSRAM too (not saved to the pendrive).
+// RAM lives in PSRAM too; battery RAM is kept in a .sav file (cartsave.h).
 //
 // Screen: 160x144 in the middle of the 256x240 TVC overlay, 4 grey shades.
 // Controls (TVC):
 //   joystick / cursor   D-pad
 //   FIRE, É, X          A
-//   ACC, Á, Z           B
+//   ACC, Á, Y           B
 //   RETURN              START
 //   SPACE, Ű            SELECT
 //   LOCK                ROM selector (USB Commander)
@@ -33,7 +33,12 @@ uint8_t *gameboy_rom_buffer(size_t *max_size);
 // Start the ROM that was copied to gameboy_rom_buffer().
 // Returns NULL on success, otherwise a short error text (<= 28 chars).
 const char *gameboy_start(size_t rom_size);
+void gameboy_eject(void);
 bool gameboy_has_rom(void);
+
+// The loaded cartridge's battery-backed RAM; NULL if it has none.
+uint8_t *gameboy_battery_ram(size_t *size);
+
 // Continue the loaded game; restarts it if its state was overwritten by
 // another machine. Returns NULL or an error text.
 const char *gameboy_resume(void);

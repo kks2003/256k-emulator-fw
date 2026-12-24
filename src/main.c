@@ -15,6 +15,7 @@
 #include "version.h"
 #include "usb_host.h"
 #include "commander.h"
+#include "cartsave.h"
 #include "fw_select.h"
 #include "gameboy.h"
 #include "primo/primo.h"
@@ -25,6 +26,9 @@
 #include "sms/sms.h"
 #include "jupace/jupace.h"
 #include "cpc/cpc.h"
+#include "nes/nes.h"
+#include "a2600/a2600.h"
+#include "zx81/zx81.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -136,7 +140,7 @@ static volatile uint8_t pending_boot_slot = 0;   // firmware slot to switch to
 static volatile uint8_t fw_slots_valid = 0;
 
 // Which emulator runs while emu_running (Core 0 only)
-typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC } emu_kind_t;
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC, EMU_KIND_NES, EMU_KIND_A2600, EMU_KIND_ZX81 } emu_kind_t;
 static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
@@ -511,6 +515,7 @@ static void stop_audio(void) {
 // The emulators share the machine RAM (emu_mem.h): the Spectrum is set up
 // from scratch (ROM included) whenever it is started.
 static void restart_spectrum_model(spectrum_model_t model) {
+    commander_forget_title();
     spectrum.audio_render_buf = audio_buffers[audio_render_buf_idx];
     spectrum_init_model(&spectrum, tvc_overlay_fb[fb_render_idx], model);
 }
@@ -528,6 +533,7 @@ static void process_emu_command(void) {
     uint8_t cmd = pending_emu_cmd;
     if (cmd == EMU_CMD_NONE) return;
     pending_emu_cmd = EMU_CMD_NONE;
+    cartsave_flush();       // battery RAM of the machine that is left
 
     switch (cmd) {
         case 0: // Stop
@@ -541,12 +547,17 @@ static void process_emu_command(void) {
             commander_close();
             emu_running = true;
             break;
-        case 4: // USB Commander
-            emu_kind = EMU_KIND_SPECTRUM;
-            restart_spectrum();
-            commander_open_mode(COMMANDER_MODE_SPECTRUM);
+        case 4: { // Sinclair ZX81 (ROM from the pendrive, see zx81/zx81.h)
+            emu_kind = EMU_KIND_ZX81;
+            commander_close();
+            const char *err = zx81_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
+            if (err) {
+                commander_open_mode(COMMANDER_MODE_ZX81);
+                commander_set_status(err);
+            }
             emu_running = true;
             break;
+        }
         case 6: { // Microkey Primo (ROM from the pendrive, see primo/primo.h)
             emu_kind = EMU_KIND_PRIMO;
             const char *err = primo_start(tvc_overlay_fb[0], tvc_overlay_fb[1]);
@@ -603,6 +614,22 @@ static void process_emu_command(void) {
             commander_close();
             if (sms_start(cmd == 13, tvc_overlay_fb[0], tvc_overlay_fb[1]) != NULL) {
                 commander_open_mode(cmd == 13 ? COMMANDER_MODE_GG : COMMANDER_MODE_SMS);
+            }
+            emu_running = true;
+            break;
+        case 2: // Nintendo NES (cartridge from the pendrive)
+            emu_kind = EMU_KIND_NES;
+            commander_close();
+            if (nes_start(tvc_overlay_fb[0], tvc_overlay_fb[1]) != NULL) {
+                commander_open_mode(COMMANDER_MODE_NES);
+            }
+            emu_running = true;
+            break;
+        case 3: // Atari 2600 (cartridge from the pendrive)
+            emu_kind = EMU_KIND_A2600;
+            commander_close();
+            if (a2600_start(tvc_overlay_fb[0], tvc_overlay_fb[1]) != NULL) {
+                commander_open_mode(COMMANDER_MODE_A2600);
             }
             emu_running = true;
             break;
@@ -670,6 +697,7 @@ static void check_tvc_reset(void) {
             stop_audio();
             spectrum_reset(&spectrum);
             memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
+            cartsave_flush();
         }
     } else {
         reset_pressed_latched = false;
@@ -729,7 +757,8 @@ int main(void) {
     gpio_put(PIN_EXTC, 1);
 
     // Copy TVC boot ROM to extension memory buffer & clear matrix
-    memcpy(tvc_rom_space, tvc_boot_rom, sizeof(tvc_boot_rom));
+    const uint8_t *volatile boot_rom = tvc_boot_rom;    // in flash; no second copy in .rodata
+    memcpy(tvc_rom_space, boot_rom, sizeof(tvc_boot_rom));
     memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
 
     // 4. Bus Interrupt Handler is registered on Core 1 (core1_video_entry)
@@ -791,6 +820,8 @@ int main(void) {
         core0_stage = STAGE_COMMAND;
         check_tvc_reset();
         process_emu_command();
+        core0_stage = STAGE_USB;
+        cartsave_poll();
 
         if (emu_running) {
             // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host
@@ -865,7 +896,9 @@ int main(void) {
                 } else if (emu_kind == EMU_KIND_PRIMO || emu_kind == EMU_KIND_HT1080Z ||
                            emu_kind == EMU_KIND_SG1000 || emu_kind == EMU_KIND_COLECO ||
                            emu_kind == EMU_KIND_MSX || emu_kind == EMU_KIND_SMS ||
-                           emu_kind == EMU_KIND_JUPACE || emu_kind == EMU_KIND_CPC) {
+                           emu_kind == EMU_KIND_JUPACE || emu_kind == EMU_KIND_CPC ||
+                           emu_kind == EMU_KIND_NES || emu_kind == EMU_KIND_A2600 ||
+                           emu_kind == EMU_KIND_ZX81) {
                     // Commander closed: clear its leftovers in the border
                     memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
                     memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
@@ -874,6 +907,18 @@ int main(void) {
                 primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                     audio_buffers[audio_render_buf_idx],
                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_NES) {
+                nes_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                  audio_buffers[audio_render_buf_idx],
+                                  (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_A2600) {
+                a2600_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                    audio_buffers[audio_render_buf_idx],
+                                    (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_ZX81) {
+                zx81_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                   audio_buffers[audio_render_buf_idx],
+                                   (const uint8_t *)tvc_kbd_matrix);
             } else if (emu_kind == EMU_KIND_CPC) {
                 cpc_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                   audio_buffers[audio_render_buf_idx],

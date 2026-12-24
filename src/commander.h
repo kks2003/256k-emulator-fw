@@ -2,6 +2,7 @@
 #define COMMANDER_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "spectrum.h"
 
@@ -10,6 +11,9 @@ extern "C" {
 #endif
 
 void commander_init(void);
+// 4 kB RAM buffer for copying between the pendrive and PSRAM (Core 0 only; its
+// contents are lost at the next file operation)
+uint8_t *commander_bounce_buffer(size_t *size);
 bool commander_is_active(void);
 void commander_open(void);
 void commander_close(void);
@@ -27,12 +31,18 @@ void commander_toggle(void);
 #define COMMANDER_MODE_GG       8 // .GG cartridges (kept in PSRAM)
 #define COMMANDER_MODE_JUPACE   9 // Jupiter Ace .TAP tapes (into PSRAM)
 #define COMMANDER_MODE_CPC      10 // Amstrad CPC .DSK disks / .SNA snapshots
-#define COMMANDER_MODE_COUNT    11
+#define COMMANDER_MODE_NES      11 // .NES cartridges (kept in PSRAM)
+#define COMMANDER_MODE_A2600    12 // Atari 2600 .A26 / .BIN cartridges
+#define COMMANDER_MODE_ZX81     13 // Sinclair ZX81 .P programs
+#define COMMANDER_MODE_COUNT    14
 void commander_open_mode(int mode);
 int commander_mode(void);
 
 // Show a message on the Commander's status line (after commander_open_mode)
 void commander_set_status(const char *msg);
+
+// The Spectrum was started again: its saves are no longer named after the last file
+void commander_forget_title(void);
 
 void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix);
 void commander_render(uint8_t *framebuffer);

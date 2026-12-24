@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.17.12`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.22.2`** – 15 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Sinclair ZX81, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -25,7 +25,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 | :---: | :--- | :--- | :--- | :---: |
 | 1 | Eredeti TVC256k++ firmware | – | – | ✅ |
 | 2 / 3 | ZX Spectrum 48K / 128K | `.SNA` `.Z80` `.TAP` `.TZX` | – (beépített) | ✅ 48K |
-| 4 | Spectrum USB Commander | (mint a Spectrum) | – | ✅ |
+| 4 | Atari 2600 | `.A26` `.BIN` | – | ⏳ |
 | 5 | Nintendo Game Boy | `.GB` `.GBC` (DMG) | – | ✅ kép és hang |
 | 6 | Microkey Primo A-64 | `.PTP` `.PRI` `.PP` | `primo.rom` | ⏳ |
 | 7 | HT-1080Z | `.CAS` `.CMD` | `ht1080z.rom`, `ht1080z_chr.rom` | ⏳ |
@@ -33,13 +33,19 @@ A TVC ebben a felállásban „retro terminálként” működik:
 | 9 | ColecoVision | `.COL` | `coleco.rom` | ⏳ |
 | M | MSX1 (C-BIOS) | `.ROM` `.MX1` | – (beépített C-BIOS) | ⏳ |
 | S | Sega Master System | `.SMS` | – | ⏳ |
+| N | Nintendo NES | `.NES` | – | ⏳ |
 | G | Sega Game Gear | `.GG` | – | ⏳ |
 | J | Jupiter Ace | `.TAP` | `jupace.rom` | ⏳ |
+| Z | Sinclair ZX81 (16 kB) | `.P` `.P81` `.81` | `zx81.rom` | ⏳ |
 | A | Amstrad CPC 6128 | `.DSK` `.CDT` `.SNA` | `cpc6128.rom`, `amsdos.rom` | ⏳ |
 
 ✅ = a valódi kártyán kipróbálva, ⏳ = hoszt-tesztelve, a kártyás teszt még hátravan.
 
-**Betöltés:** a futó gépben a **LOCK** nyitja meg a USB Commandert, amely csak az adott gép fájljait listázza. A Spectrum kazettáinál (`LOAD ""` / Tape Loader) és a CPC lemezeinél és kazettáinál (`RUN"név`, `|TAPE`) a firmware magától beírja a betöltő parancsot; a Primón (`LOAD`), a HT-1080Z-n (`CLOAD` / `SYSTEM`) és a Jupiter Ace-en (`LOAD név`, `0 0 BLOAD név`) a felhasználónak kell. A cartridge-ek és a snapshotok azonnal indulnak. A kazettás betöltés 8× gyorsítva fut. A gépeken mentett adat (lemez, cartridge RAM) nem kerül vissza a pendrive-ra.
+**Betöltés:** a futó gépben a **LOCK** nyitja meg a USB Commandert, amely csak az adott gép fájljait listázza. A Spectrum kazettáinál (`LOAD ""` / Tape Loader) és a CPC lemezeinél és kazettáinál (`RUN"név`, `|TAPE`) a firmware magától beírja a betöltő parancsot; a Primón (`LOAD`), a HT-1080Z-n (`CLOAD` / `SYSTEM`) és a Jupiter Ace-en (`LOAD név`, `0 0 BLOAD név`) a felhasználónak kell. A cartridge-ek és a snapshotok azonnal indulnak. A kazettás betöltés 8× gyorsítva fut. A CPC lemezre írt adat nem kerül vissza a pendrive-ra.
+
+**Spectrum gyorsmentés:** játék közben a **LOCK** megnyitja a Commandert, ott az **M** gomb elmenti a gép teljes állapotát az éppen látható mappába, a betöltött játék nevével és sorszámmal (`Játék 01.sna`, `Játék 02.sna` …). Folytatás: a mentett `.sna` betöltése. 48K és 128K módban is működik, a fájlt más Spectrum emulátorok is olvassák; magnós betöltés közben nem érdemes menteni, mert a szalag helyzete nem kerül bele.
+
+**Játékmentés (Game Boy, Master System, Game Gear, NES):** az elemes memóriájú cartridge-ek mentése a ROM mellé kerül, azonos névvel, `.sav` kiterjesztéssel (`Játék.gb` → `Játék.sav`), és a játék következő betöltésekor magától visszatöltődik. A firmware kb. 2–4 másodperccel azután ír, hogy a játék befejezte a mentést, valamint LOCK, ALT + ESC és RESET esetén; kikapcsolás előtt ezt várd meg. Az új mentés előbb `.sv~` néven készül el, így írás közbeni áramszünetnél a régi megmarad. Részletek: [`src/cartsave.h`](src/cartsave.h).
 
 ---
 
@@ -59,12 +65,14 @@ A TVC ebben a felállásban „retro terminálként” működik:
 ├── src/
 │   ├── main.c                # két mag, TVC busz, overlay, hang, parancsok
 │   ├── commander.c           # USB Commander (fájlválasztó)
+│   ├── cartsave.c            # játékmentés (.sav) a pendrive-ra
 │   ├── fw_select.c           # firmware-slotok (eredeti 256k++ indítása)
 │   ├── tvc-*.pio             # PIO: busz, overlay
 │   ├── tvc_rom/              # TVC oldali menü (Z80, sjasmplus) és C fejléce
 │   ├── spectrum/             # Z80 mag, Spectrum 48K/128K, ULA, kazetta (TAP/TZX)
 │   ├── gameboy.c             # Game Boy (Peanut-GB + minigb_apu)
-│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/
+│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/  nes/  a2600/  zx81/
+│   ├── m6502.c               # 6502 mag (NES, Atari 2600)
 │   ├── tms9918.c  sn76489.c  ay8912.c
 │   └── emu_mem.c  sysrom.c  usb_host.c
 ├── lib/                      # Peanut-GB, minigb_apu, C-BIOS, FatFs, LittleFS, TinyUSB, pico-pio-usb
@@ -95,7 +103,7 @@ A TVC fizikai kezelőszervei (a beépített botkormány és a billentyűzet) kö
 | **Beépített TVC Botkormány: Jobbra** | `8` | Irány: Jobbra |
 | **Beépített TVC Botkormány: Tűz** (benyomás) | `SPACE` és `0` | Tűzgomb |
 
-**USB Commander:** a fájlok ábécérendben, elöl a mappák; a név mellett külön oszlopban a kiterjesztés (mappánál `DIR`), alul a pozíció (pl. `8/57`) és a betölthető típusok. FEL/LE lép, BAL/JOBB lapoz, RETURN / tűz / SPACE betölt vagy mappába lép, ESC / LOCK vissza. Az ékezetes fájlneveket (á é í ó ö ő ú ü ű) is helyesen mutatja és megnyitja (UTF-8 fájlnevek).
+**USB Commander:** a fájlok ábécérendben, elöl a mappák; a név mellett külön oszlopban a kiterjesztés (mappánál `DIR`), alul a pozíció (pl. `8/57`) és a betölthető típusok. FEL/LE lép, BAL/JOBB lapoz, RETURN / tűz / SPACE betölt vagy mappába lép, ESC / LOCK vissza. Egy mappából legfeljebb 2000 bejegyzést mutat, és újranyitáskor a legutóbb betöltött fájlon áll. Az ékezetes fájlneveket (á é í ó ö ő ú ü ű) is helyesen mutatja és megnyitja (UTF-8 fájlnevek).
 
 A billentyűk mátrixbeli helye a TVC dokumentációja (port `$03` / `$58`, 10×8 mátrix) és a MAME `tvc.cpp` alapján van beállítva.
 
@@ -105,7 +113,7 @@ A 128K-s Spectrum: 128 kB RAM (8 lapozható bank, 0x7FFD port), a két 128K ROM 
 
 - A 128K-s menüben a TVC SHIFT + 6 / 7 (= Spectrum CAPS SHIFT + 6 / 7) lép, ENTER választ.
 - **Kazetta:** a USB Commander a `.TAP` és `.TZX` szalagképeket is betölti. A firmware újraindítja a gépet, és magától beírja a `LOAD ""`-t (48K), illetve a 128K menüjében a „Tape Loader”-t választja. A szalagjelet valódi impulzusokként adja az EAR bemenetre, ezért a gyorstöltős és egyedi betöltők is működnek (TZX: 10, 11, 12, 13, 14, 20, 24/25 blokkok; a 15, 18, 19 blokkokat átugorja). A szalag csak akkor halad, amikor egy betöltő olvassa (kb. 2 mp tétlenség után megáll, pl. többrészes játékoknál), és betöltés közben 8× gyorsan fut.
-- A USB Commander (menü [4], vagy LOCK) a 128K-s `.SNA` (131103 / 147487 bájt) és `.Z80` (v2/v3, 128K) snapshotokat is betölti, és magától átvált 128K-ra; a 48K-s snapshotokhoz vissza 48K-ra.
+- A USB Commander (LOCK) a 128K-s `.SNA` (131103 / 147487 bájt) és `.Z80` (v2/v3, 128K) snapshotokat is betölti, és magától átvált 128K-ra; a 48K-s snapshotokhoz vissza 48K-ra.
 
 ### 🕹️ Sega SG-1000 (menü [8])
 
@@ -129,7 +137,7 @@ Európai (50 Hz-es) MSX1 a szabad **C-BIOS** 0.29a rendszerrel (BSD jellegű lic
 
 ### 🕹️ Sega Master System / Game Gear (menü [S] / [G])
 
-Sega Master System (európai, PAL 50 Hz) és Game Gear: Z80, „mode 4” VDP (4 bites csempék, 64 sprite, görgetés, sor-megszakítás), SN76489 hang a Sega-féle zajgenerátorral, 8 kB RAM, Sega bankváltó (legfeljebb 32 kB cartridge RAM, mentés nélkül) és Codemasters bankváltó. BIOS nem kell. A cartridge-et (`.SMS` / `.GG`, legfeljebb 512 kB) a USB Commander tölti be (LOCK), a PSRAM-ban marad.
+Sega Master System (európai, PAL 50 Hz) és Game Gear: Z80, „mode 4” VDP (4 bites csempék, 64 sprite, görgetés, sor-megszakítás), SN76489 hang a Sega-féle zajgenerátorral, 8 kB RAM, Sega bankváltó (legfeljebb 32 kB cartridge RAM, `.sav` mentéssel) és Codemasters bankváltó. BIOS nem kell. A cartridge-et (`.SMS` / `.GG`, legfeljebb 512 kB) a USB Commander tölti be (LOCK), a PSRAM-ban marad.
 - A színeket (SMS: 64, Game Gear: 4096) a TVC 16 színéből a legközelebbivel mutatja. A Game Gear 160×144-es képe középen van.
 - **Irányítás:** botkormány (beépített / külső 2) = 1. / 2. kontroller, FIRE / É = 1. gomb, ACC / Á = 2. gomb, RETURN = PAUSE (SMS) / START (Game Gear), LOCK = cartridge választó.
 - A régi SG-1000 játékok (TMS9918 módok) az SG-1000 emulátoron futnak (menü [8]).
@@ -141,6 +149,33 @@ Jupiter Ace (Jupiter Cantab, 1982): Z80 3,25 MHz, Forth a ROM-ban, 32×24 karakt
 - **Programok:** `.TAP` szalag a USB Commanderből (LOCK), utána az Ace-en `LOAD név` (szótár) vagy `0 0 BLOAD név` (bájtok). A szalag csak akkor halad, amikor az Ace olvassa, és gyorsítva (8×) töltődik.
 - **Billentyűk:** felirat szerint (Spectrum-szerű kiosztás), SHIFT = SHIFT, ALT = SYMBOL SHIFT, DEL = DELETE, botkormány = kurzor (SHIFT + 5/6/7/8), FIRE / É = SPACE. A Forth szavak nagybetűsek: CAPS LOCK = SHIFT + 2.
 
+### 🕹️ Atari 2600 (menü [4])
+
+Az Atari Video Computer System (1977): 6507 processzor, a TIA kép- és hangchip, 128 bájt RAM. ROM nem kell hozzá. Saját kód (`src/a2600/`): a TIA a valódi chip számlálóival, képpontonként működik (HMOVE, sor közbeni írások, ütközések), valódi gépen ellenőrzött nyilvános tesztprogramokkal és szabad játékokkal próbálva.
+
+- **Cartridge:** `.a26` / `.bin`, legfeljebb 64 kB; a bankváltót a firmware a méretből és a kódból ismeri fel: 2K, 4K, CommaVid, F8, F6, F4 (Superchip RAM-mal is), FA, E0, E7, FE, 3F, 3E, EF, F0, DPC (Pitfall II). Az ARM processzort tartalmazó mai cartridge-ek (DPC+, CDF) és a Supercharger kazetták nem mennek.
+- **Irányítás:** beépített botkormány = 1. játékos, külső = 2.; FIRE / É / X = tűz, **RETURN = RESET (start)**, SZÓKÖZ / Ű = SELECT (játékváltozat), 1 / 2 = az 1. / 2. játékos nehézsége, 3 = színes / fekete-fehér, P = botkormány vagy tekerő (paddle) – ilyenkor a botkormány bal / jobb forgatja a gombot, LOCK = Commander.
+- **Kép:** 160 pont széles kép 256-ra nyújtva, a 128 szín a TVC 16 színére kerekítve. Az amerikai (NTSC, 60 Hz) és az európai (PAL, 50 Hz) játékokat a firmware magától megkülönbözteti.
+
+### ⬛ Sinclair ZX81 (menü [Z])
+
+Sinclair ZX81 16 kB RAM-mal (50 Hz): Z80 3,25 MHz-en, a képet itt is maga a processzor rajzolja az ULA logikájával, ezért a FAST és a SLOW mód és a szoftveres trükkök is a valódi módon működnek. A ROM-ot a pendrive `/roms/zx81.rom` fájljából tölti (8 kB).
+
+- **ROM:** az [Open81](https://github.com/cheveron/open81) projekt GPL v2 licenccel közzétett forrásából fordítható; az eredmény bájtra egyezik az eredeti gép 2. változatú ROM-jával (MD5 `db398d4e4e93a6d4dee3bfe146918219`).
+- **Programok:** `.P` / `.81` / `.P81` a USB Commanderből (LOCK). A gép újraindul, magától beírja a `LOAD ""` parancsot, és a program azonnal betöltődik. Az önindítós programok elindulnak, a többinél `R` (RUN) és RETURN kell. Menteni (`SAVE`) nem lehet.
+- **Billentyűk:** egy gomb egy egész parancs, mint a valódi gépen (`P` = PRINT, `J` = LOAD…). RETURN = NEW LINE, DEL = RUBOUT, SHIFT + P = idézőjel, Á = GRAPHICS, Ű = FUNCTION, SZÓKÖZ = BREAK. A botkormány az 5 6 7 8 gombokat nyomja (a legtöbb játék ezeket használja), a tűz és az É a 0-t.
+- **Hang:** a gépnek nincs hangja; a ZonX-81 hangkártyát (AY-3-8910) használó programok szólnak.
+
+### 🍄 Nintendo NES (menü [N])
+
+Amerikai (NTSC, 60 Hz) Nintendo Entertainment System: 6502 (2A03) az ismert nem dokumentált utasításokkal, 2C02 képprocesszor soronkénti – sor közbeni írásnál osztott – rajzolással, mind az öt hangcsatorna (2 négyszög, háromszög, zaj, DMC minta). Saját kód a nesdev wiki leírásai alapján (`src/nes/`), nyilvános NES-tesztprogramokkal ellenőrizve.
+
+- **Cartridge:** `.nes` (iNES / NES 2.0) a pendrive-ról, a kártya PSRAM-jába töltve. Támogatott áramkörök (mapper): 0, 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3), 7 (AxROM), 11, 13, 34, 66, 71, 87, 94, 140, 180, 185, 206. Más mappernél a Commander kiírja a számát.
+- **Mentés:** az elemes játékok állása `.sav` fájlba kerül a ROM mellé (lásd feljebb).
+- **Irányítás:** beépített botkormány = 1. pad, külső = 2. pad; FIRE / É / X = A, ACC / Á / Y = B, RETURN = START, SZÓKÖZ / Ű = SELECT, LOCK = Commander.
+- **Kép:** a teljes 256×240 pont látszik; a NES 64 színe a TVC 16 színére kerekítve. A gép a saját 60 Hz-es sebességével fut az 50 Hz-es TVC képen, ezért minden hatodik kép kimarad.
+- **Korlátok:** az európai (PAL) változatok gyorsabban futnak; a Famicom lemezes és bővített hangú játékai nem támogatottak.
+
 ### 💾 Amstrad CPC 6128 (menü [A])
 
 Amstrad CPC 6128: Z80 4 MHz, 128 kB RAM, Gate Array (mode 0/1/2, 27 szín), CRTC 6845, 8255 PPI, AY-3-8912 hang, µPD765 lemezvezérlő `.DSK` lemezképekkel (szabványos és „EXTENDED” formátum). A hardver a CPCWiki leírásai alapján.
@@ -151,13 +186,13 @@ Amstrad CPC 6128: Z80 4 MHz, 128 kB RAM, Gate Array (mode 0/1/2, 27 szín), CRTC
 
 ### 🎮 Game Boy (menü [5])
 
-A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Mentés (cartridge RAM a pendrive-ra) egyelőre nincs.
+A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Az elemes cartridge-ek mentése `.sav` fájlba kerül a ROM mellé.
 
 | TVC | Game Boy |
 | :--- | :--- |
 | Botkormány (beépített és külső) | D-pad |
 | FIRE, **É**, X | A |
-| ACC, **Á**, Z | B |
+| ACC, **Á**, Y | B |
 | RETURN | START |
 | SPACE, **Ű** | SELECT |
 | LOCK | ROM választó (Commander) |
@@ -219,7 +254,7 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | 1 | Eredeti 256k++ firmware |
 | 2 | ZX Spectrum 48K |
 | 3 | ZX Spectrum 128K |
-| 4 | Spectrum USB Commander |
+| 4 | Atari 2600 |
 | 5 | Game Boy |
 | 6 | Primo A-64 |
 | 7 | HT-1080Z |
@@ -227,8 +262,10 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | 9 | ColecoVision |
 | M | MSX1 (C-BIOS) |
 | S | Sega Master System |
+| N | Nintendo NES |
 | G | Sega Game Gear |
 | J | Jupiter Ace |
+| Z | Sinclair ZX81 |
 | A | Amstrad CPC 6128 |
 | B / ESC | vissza a TVC BASIC-be |
 

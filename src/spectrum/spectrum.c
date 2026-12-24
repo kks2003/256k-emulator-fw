@@ -123,7 +123,10 @@ void spectrum_init_model(spectrum_t *spec, uint8_t *framebuffer, spectrum_model_
         memset(spec->memory, 0, 0x10000);
         spec->cycles_per_frame = CYCLES_PER_FRAME;
         // Load Sinclair 48K ROM to 0x0000-0x3FFF
-        memcpy(spec->memory, sinclair_48k_rom, sizeof(sinclair_48k_rom));
+        // (through a volatile pointer: otherwise the compiler puts a second copy
+        // of the constant into .rodata, 16 kB of RAM)
+        const uint8_t *volatile rom = sinclair_48k_rom;
+        memcpy(spec->memory, rom, sizeof(sinclair_48k_rom));
         // 48K memory map: ROM (read only) + 48K RAM
         z80bus_map(&spec->bus, 0x0000, 0x4000, spec->memory, NULL);
         z80bus_map(&spec->bus, 0x4000, 0xC000, spec->memory + 0x4000, spec->memory + 0x4000);
@@ -598,6 +601,57 @@ static const char *load_sna128(spectrum_t *spec, const uint8_t *s, size_t size) 
     spec->state.pc = (uint16_t)(s[49179] | (s[49180] << 8));
     memset(spec->kbd_rows, 0xFF, sizeof(spec->kbd_rows));
     return NULL;
+}
+
+static void put16(uint8_t *d, uint16_t v) {
+    d[0] = (uint8_t)v;
+    d[1] = (uint8_t)(v >> 8);
+}
+
+size_t spectrum_save_sna(const spectrum_t *spec, uint8_t *out) {
+    const Z80_STATE *z = &spec->state;
+    if (!spec->memory || emu_machine_ram_owner() != EMU_OWNER_SPECTRUM) return 0;
+    out[0] = (uint8_t)z->i;
+    put16(out + 1, z->alternates[Z80_HL]);
+    put16(out + 3, z->alternates[Z80_DE]);
+    put16(out + 5, z->alternates[Z80_BC]);
+    put16(out + 7, z->alternates[Z80_AF]);
+    put16(out + 9, z->registers.word[Z80_HL]);
+    put16(out + 11, z->registers.word[Z80_DE]);
+    put16(out + 13, z->registers.word[Z80_BC]);
+    put16(out + 15, z->registers.word[Z80_IY]);
+    put16(out + 17, z->registers.word[Z80_IX]);
+    out[19] = z->iff1 ? 0x04 : 0x00;
+    out[20] = (uint8_t)z->r;
+    put16(out + 21, z->registers.word[Z80_AF]);
+    uint16_t sp = z->registers.word[Z80_SP];
+    out[25] = (uint8_t)z->im;
+    out[26] = spec->border_color;
+
+    if (spec->model == SPECTRUM_48K) {
+        sp = (uint16_t)(sp - 2);
+        if (sp < 0x4000 || sp == 0xFFFF) return 0;
+        put16(out + 23, sp);
+        memcpy(out + 27, &spec->memory[0x4000], 49152);
+        put16(out + 27 + (sp - 0x4000), (uint16_t)z->pc);
+        return 49179;
+    }
+
+    int n = spec->port_7ffd & 7;
+    put16(out + 23, sp);
+    memcpy(out + 27, spec->memory + 5 * 16384, 16384);
+    memcpy(out + 27 + 16384, spec->memory + 2 * 16384, 16384);
+    memcpy(out + 27 + 32768, spec->memory + n * 16384, 16384);
+    put16(out + 49179, (uint16_t)z->pc);
+    out[49181] = spec->port_7ffd;
+    out[49182] = 0;
+    size_t off = 49183;
+    for (int b = 0; b < 8; b++) {
+        if (b == 5 || b == 2 || b == n) continue;
+        memcpy(out + off, spec->memory + b * 16384, 16384);
+        off += 16384;
+    }
+    return off;
 }
 
 const char *spectrum_load_snapshot(spectrum_t *spec, const uint8_t *data, size_t size, bool is_sna) {

@@ -20,6 +20,10 @@ menüjéből lehet köztük váltani (lásd `src/fw_select.h`):
   (512 kB), hogy a firmware a saját flash-címéről fusson. Címfordítást
   (RP2350 partíció/ATRANS) szándékosan nem használunk: az eredeti firmware a
   flash drive-ot abszolút XIP-címekről olvassa, ezt a címfordítás elrontaná.
+- `TVC-IO-main-sys.c`: az egérsebesség tárolója (`MOUSE_SPEED_STORAGE_ADDR`) a
+  `0x40000` flash-címről a saját slot utolsó szektorába (`0xFF000`) került. A régi
+  cím a multi-emulátor képébe esik: az eredeti firmware az első induláskor kitörölt
+  belőle 4 kB-ot, ezért utána az `EXT 0` nem hozta be a menüt (v0.22.1-ig).
 - A Z80 kártya-ROM az eredeti repó előre fordított `binaries/tvc-256k++.bin`
   fájlja, az `EXT x,1` kiegészítéssel (lásd lent; az eredeti sjasm 0.42-vel készült a `Z80/*.asm` forrásból, ami azóta csak a
   sorvégekben változott).

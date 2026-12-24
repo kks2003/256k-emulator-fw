@@ -57,7 +57,10 @@ void return_to_menu();
 #define MEMORY_RAM_SIZE 256
 #define MEMORY_ROM_SIZE 8
 
-#define MOUSE_SPEED_STORAGE_ADDR 0x00040000
+// Multi-firmware build: the last sector of this firmware's own slot (it was
+// 0x00040000, which is inside the multi-emulator image in slot 0: erasing it
+// destroyed that firmware). The linker script keeps this sector free.
+#define MOUSE_SPEED_STORAGE_ADDR 0x000FF000
 
 uint8_t TVC_RAM[(MEMORY_RAM_SIZE+32) * 1024];
 uint8_t TVC_ROM[MEMORY_ROM_SIZE * 1024];
