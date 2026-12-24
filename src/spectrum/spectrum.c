@@ -123,7 +123,10 @@ void spectrum_init_model(spectrum_t *spec, uint8_t *framebuffer, spectrum_model_
         memset(spec->memory, 0, 0x10000);
         spec->cycles_per_frame = CYCLES_PER_FRAME;
         // Load Sinclair 48K ROM to 0x0000-0x3FFF
-        memcpy(spec->memory, sinclair_48k_rom, sizeof(sinclair_48k_rom));
+        // (through a volatile pointer: otherwise the compiler puts a second copy
+        // of the constant into .rodata, 16 kB of RAM)
+        const uint8_t *volatile rom = sinclair_48k_rom;
+        memcpy(spec->memory, rom, sizeof(sinclair_48k_rom));
         // 48K memory map: ROM (read only) + 48K RAM
         z80bus_map(&spec->bus, 0x0000, 0x4000, spec->memory, NULL);
         z80bus_map(&spec->bus, 0x4000, 0xC000, spec->memory + 0x4000, spec->memory + 0x4000);

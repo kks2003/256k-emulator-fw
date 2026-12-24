@@ -61,6 +61,11 @@ add_executable(256k-emulator-fw
     src/msx/msx.c
     src/sysrom.c
     src/cartsave.c
+    src/nes/nes.c
+    src/nes/nes_cpu.c
+    src/nes/nes_ppu.c
+    src/nes/nes_apu.c
+    src/nes/nes_mapper.c
     src/primo/primo.c
     src/ht1080z/ht1080z.c
     orig-fw/tvc256kpp/psram.c
@@ -69,7 +74,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.18.0")
+pico_set_program_version(256k-emulator-fw "0.19.0")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 

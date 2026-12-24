@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.18.0`** – 12 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.19.0`** – 13 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Jupiter Ace, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -33,6 +33,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 | 9 | ColecoVision | `.COL` | `coleco.rom` | ⏳ |
 | M | MSX1 (C-BIOS) | `.ROM` `.MX1` | – (beépített C-BIOS) | ⏳ |
 | S | Sega Master System | `.SMS` | – | ⏳ |
+| N | Nintendo NES | `.NES` | – | ⏳ |
 | G | Sega Game Gear | `.GG` | – | ⏳ |
 | J | Jupiter Ace | `.TAP` | `jupace.rom` | ⏳ |
 | A | Amstrad CPC 6128 | `.DSK` `.CDT` `.SNA` | `cpc6128.rom`, `amsdos.rom` | ⏳ |
@@ -41,7 +42,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 
 **Betöltés:** a futó gépben a **LOCK** nyitja meg a USB Commandert, amely csak az adott gép fájljait listázza. A Spectrum kazettáinál (`LOAD ""` / Tape Loader) és a CPC lemezeinél és kazettáinál (`RUN"név`, `|TAPE`) a firmware magától beírja a betöltő parancsot; a Primón (`LOAD`), a HT-1080Z-n (`CLOAD` / `SYSTEM`) és a Jupiter Ace-en (`LOAD név`, `0 0 BLOAD név`) a felhasználónak kell. A cartridge-ek és a snapshotok azonnal indulnak. A kazettás betöltés 8× gyorsítva fut. A CPC lemezre írt adat nem kerül vissza a pendrive-ra.
 
-**Játékmentés (Game Boy, Master System, Game Gear):** az elemes memóriájú cartridge-ek mentése a ROM mellé kerül, azonos névvel, `.sav` kiterjesztéssel (`Játék.gb` → `Játék.sav`), és a játék következő betöltésekor magától visszatöltődik. A firmware kb. 2–4 másodperccel azután ír, hogy a játék befejezte a mentést, valamint LOCK, ALT + ESC és RESET esetén; kikapcsolás előtt ezt várd meg. Az új mentés előbb `.sv~` néven készül el, így írás közbeni áramszünetnél a régi megmarad. Részletek: [`src/cartsave.h`](src/cartsave.h).
+**Játékmentés (Game Boy, Master System, Game Gear, NES):** az elemes memóriájú cartridge-ek mentése a ROM mellé kerül, azonos névvel, `.sav` kiterjesztéssel (`Játék.gb` → `Játék.sav`), és a játék következő betöltésekor magától visszatöltődik. A firmware kb. 2–4 másodperccel azután ír, hogy a játék befejezte a mentést, valamint LOCK, ALT + ESC és RESET esetén; kikapcsolás előtt ezt várd meg. Az új mentés előbb `.sv~` néven készül el, így írás közbeni áramszünetnél a régi megmarad. Részletek: [`src/cartsave.h`](src/cartsave.h).
 
 ---
 
@@ -67,7 +68,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 │   ├── tvc_rom/              # TVC oldali menü (Z80, sjasmplus) és C fejléce
 │   ├── spectrum/             # Z80 mag, Spectrum 48K/128K, ULA, kazetta (TAP/TZX)
 │   ├── gameboy.c             # Game Boy (Peanut-GB + minigb_apu)
-│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/
+│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/  nes/
 │   ├── tms9918.c  sn76489.c  ay8912.c
 │   └── emu_mem.c  sysrom.c  usb_host.c
 ├── lib/                      # Peanut-GB, minigb_apu, C-BIOS, FatFs, LittleFS, TinyUSB, pico-pio-usb
@@ -143,6 +144,16 @@ Jupiter Ace (Jupiter Cantab, 1982): Z80 3,25 MHz, Forth a ROM-ban, 32×24 karakt
 - **ROM:** a pendrive `/roms/jupace.rom` fájlja (8 kB; a MAME `rom-a.z1` + `rom-b.z2` egymás után).
 - **Programok:** `.TAP` szalag a USB Commanderből (LOCK), utána az Ace-en `LOAD név` (szótár) vagy `0 0 BLOAD név` (bájtok). A szalag csak akkor halad, amikor az Ace olvassa, és gyorsítva (8×) töltődik.
 - **Billentyűk:** felirat szerint (Spectrum-szerű kiosztás), SHIFT = SHIFT, ALT = SYMBOL SHIFT, DEL = DELETE, botkormány = kurzor (SHIFT + 5/6/7/8), FIRE / É = SPACE. A Forth szavak nagybetűsek: CAPS LOCK = SHIFT + 2.
+
+### 🍄 Nintendo NES (menü [N])
+
+Amerikai (NTSC, 60 Hz) Nintendo Entertainment System: 6502 (2A03) az ismert nem dokumentált utasításokkal, 2C02 képprocesszor soronkénti – sor közbeni írásnál osztott – rajzolással, mind az öt hangcsatorna (2 négyszög, háromszög, zaj, DMC minta). Saját kód a nesdev wiki leírásai alapján (`src/nes/`), nyilvános NES-tesztprogramokkal ellenőrizve.
+
+- **Cartridge:** `.nes` (iNES / NES 2.0) a pendrive-ról, a kártya PSRAM-jába töltve. Támogatott áramkörök (mapper): 0, 1 (MMC1), 2 (UxROM), 3 (CNROM), 4 (MMC3), 7 (AxROM), 11, 13, 34, 66, 71, 87, 94, 140, 180, 185, 206. Más mappernél a Commander kiírja a számát.
+- **Mentés:** az elemes játékok állása `.sav` fájlba kerül a ROM mellé (lásd feljebb).
+- **Irányítás:** beépített botkormány = 1. pad, külső = 2. pad; FIRE / É / X = A, ACC / Á / Z = B, RETURN = START, SZÓKÖZ / Ű = SELECT, LOCK = Commander.
+- **Kép:** a teljes 256×240 pont látszik; a NES 64 színe a TVC 16 színére kerekítve. A gép a saját 60 Hz-es sebességével fut az 50 Hz-es TVC képen, ezért minden hatodik kép kimarad.
+- **Korlátok:** az európai (PAL) változatok gyorsabban futnak; a Famicom lemezes és bővített hangú játékai nem támogatottak.
 
 ### 💾 Amstrad CPC 6128 (menü [A])
 
@@ -230,6 +241,7 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | 9 | ColecoVision |
 | M | MSX1 (C-BIOS) |
 | S | Sega Master System |
+| N | Nintendo NES |
 | G | Sega Game Gear |
 | J | Jupiter Ace |
 | A | Amstrad CPC 6128 |

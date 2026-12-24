@@ -13,6 +13,7 @@
 #include "sms/sms.h"
 #include "jupace/jupace.h"
 #include "cpc/cpc.h"
+#include "nes/nes.h"
 #include <string.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -79,6 +80,7 @@ static const commander_mode_info_t mode_info[COMMANDER_MODE_COUNT] = {
     [COMMANDER_MODE_GG]       = { "GAME GEAR",    ".GG" },
     [COMMANDER_MODE_JUPACE]   = { "JUPITER ACE",  ".TAP" },
     [COMMANDER_MODE_CPC]      = { "AMSTRAD CPC",  ".DSK .CDT .SNA" },
+    [COMMANDER_MODE_NES]      = { "NINTENDO NES", ".NES" },
 };
 
 static bool is_listed_file(const char *name) {
@@ -378,6 +380,8 @@ static void load_gameboy_rom(const char *path) {
     size_t max_size = 0, size = 0;
     uint8_t *dst = gameboy_rom_buffer(&max_size);
     cartsave_detach(&cartsave_gb);
+    cartsave_detach(&cartsave_nes);     // (the NES cartridge uses the same PSRAM area)
+    nes_eject();
     gameboy_eject();                    // its ROM is overwritten now
     if (!load_file_to_psram(path, dst, max_size, &size)) return;
 
@@ -506,6 +510,26 @@ static void load_selected_file(spectrum_t *spec) {
         size_t size = 0;
         if (!load_file_to_psram(full_path, emu_psram(EMU_PSRAM_TAPE), EMU_PSRAM_TAPE_MAX, &size)) return;
         const char *err = jupace_insert_tape(emu_psram(EMU_PSRAM_TAPE), size);
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        commander_close();
+        return;
+    }
+    if (mode == COMMANDER_MODE_NES) {
+        size_t max_size = 0, size = 0;
+        cartsave_detach(&cartsave_nes);
+        nes_eject();                    // its ROM is overwritten now
+        uint8_t *dst = nes_rom_buffer(&max_size);
+        if (!load_file_to_psram(full_path, dst, max_size, &size)) return;
+        const char *err = nes_load_cart(size);
+        if (!err) {
+            size_t ram_size = 0;
+            uint8_t *ram = nes_battery_ram(&ram_size);
+            err = cartsave_attach(&cartsave_nes, full_path, ram, ram_size, true);
+        }
         if (err) {
             set_status("%s", err);
             return;

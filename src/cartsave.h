@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 // -----------------------------------------------------------------------------
-// Battery-backed cartridge RAM (Game Boy, Master System, Game Gear), kept on
+// Battery-backed cartridge RAM (Game Boy, Master System, Game Gear, NES), kept on
 // the pendrive next to the ROM: "Game.gb" -> "Game.sav".
 // -----------------------------------------------------------------------------
 // Everything runs on Core 0. The file is written when the game has finished
@@ -27,7 +27,7 @@ typedef struct {
     uint32_t seen_hash;    // at the last look
 } cartsave_t;
 
-extern cartsave_t cartsave_gb, cartsave_sms;
+extern cartsave_t cartsave_gb, cartsave_sms, cartsave_nes;
 
 // Attach the RAM (already filled with its power-on contents) to the save file
 // of rom_path and read the file, if there is one. Returns NULL or an error

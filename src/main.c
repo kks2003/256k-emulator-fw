@@ -26,6 +26,7 @@
 #include "sms/sms.h"
 #include "jupace/jupace.h"
 #include "cpc/cpc.h"
+#include "nes/nes.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -137,7 +138,7 @@ static volatile uint8_t pending_boot_slot = 0;   // firmware slot to switch to
 static volatile uint8_t fw_slots_valid = 0;
 
 // Which emulator runs while emu_running (Core 0 only)
-typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC } emu_kind_t;
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC, EMU_KIND_NES } emu_kind_t;
 static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
@@ -608,6 +609,14 @@ static void process_emu_command(void) {
             }
             emu_running = true;
             break;
+        case 2: // Nintendo NES (cartridge from the pendrive)
+            emu_kind = EMU_KIND_NES;
+            commander_close();
+            if (nes_start(tvc_overlay_fb[0], tvc_overlay_fb[1]) != NULL) {
+                commander_open_mode(COMMANDER_MODE_NES);
+            }
+            emu_running = true;
+            break;
         case 9: // Sega SG-1000 (cartridge from the pendrive)
             emu_kind = EMU_KIND_SG1000;
             commander_close();
@@ -732,7 +741,8 @@ int main(void) {
     gpio_put(PIN_EXTC, 1);
 
     // Copy TVC boot ROM to extension memory buffer & clear matrix
-    memcpy(tvc_rom_space, tvc_boot_rom, sizeof(tvc_boot_rom));
+    const uint8_t *volatile boot_rom = tvc_boot_rom;    // in flash; no second copy in .rodata
+    memcpy(tvc_rom_space, boot_rom, sizeof(tvc_boot_rom));
     memset((void *)tvc_kbd_matrix, 0, sizeof(tvc_kbd_matrix));
 
     // 4. Bus Interrupt Handler is registered on Core 1 (core1_video_entry)
@@ -870,7 +880,8 @@ int main(void) {
                 } else if (emu_kind == EMU_KIND_PRIMO || emu_kind == EMU_KIND_HT1080Z ||
                            emu_kind == EMU_KIND_SG1000 || emu_kind == EMU_KIND_COLECO ||
                            emu_kind == EMU_KIND_MSX || emu_kind == EMU_KIND_SMS ||
-                           emu_kind == EMU_KIND_JUPACE || emu_kind == EMU_KIND_CPC) {
+                           emu_kind == EMU_KIND_JUPACE || emu_kind == EMU_KIND_CPC ||
+                           emu_kind == EMU_KIND_NES) {
                     // Commander closed: clear its leftovers in the border
                     memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
                     memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
@@ -879,6 +890,10 @@ int main(void) {
                 primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                     audio_buffers[audio_render_buf_idx],
                                     (const uint8_t *)tvc_kbd_matrix);
+            } else if (emu_kind == EMU_KIND_NES) {
+                nes_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
+                                  audio_buffers[audio_render_buf_idx],
+                                  (const uint8_t *)tvc_kbd_matrix);
             } else if (emu_kind == EMU_KIND_CPC) {
                 cpc_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                   audio_buffers[audio_render_buf_idx],

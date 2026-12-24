@@ -13,10 +13,11 @@ def bin2c(bin_path, out_header_path, var_name):
     lines.append("")
     lines.append("#include <stdint.h>")
     lines.append("#include <stddef.h>")
+    lines.append("#include \"pico.h\" // __in_flash")
     lines.append("")
     lines.append(f"#define {var_name.upper()}_SIZE {len(data)}")
     lines.append("")
-    lines.append(f"static const uint8_t {var_name}[{len(data)}] = {{")
+    lines.append(f"static const uint8_t __in_flash(\"{var_name}\") {var_name}[{len(data)}] = {{")
 
     for i in range(0, len(data), 16):
         chunk = data[i:i+16]

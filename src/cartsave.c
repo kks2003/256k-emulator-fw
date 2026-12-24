@@ -11,17 +11,18 @@
 #define LOOK_MS      2000
 #define RETRY_LOOKS  5       // after a failed write: wait 10 s
 
-cartsave_t cartsave_gb, cartsave_sms;
-static cartsave_t *const all[] = { &cartsave_gb, &cartsave_sms };
+cartsave_t cartsave_gb, cartsave_sms, cartsave_nes;
+static cartsave_t *const all[] = { &cartsave_gb, &cartsave_sms, &cartsave_nes };
 #define COUNT (sizeof(all) / sizeof(all[0]))
 
 static uint32_t last_look;
 static int retry_looks;
 
-// Anything to look at? The SMS cartridge RAM is part of the machine RAM: once
+// Anything to look at? The cartridge RAM of the SMS and the NES is part of the machine RAM: once
 // another machine has taken that over, it must never reach the save file.
 static bool pending(cartsave_t *s) {
-    if (s == &cartsave_sms && s->path[0] && emu_machine_ram_owner() != EMU_OWNER_SMS) cartsave_detach(s);
+    int owner = (s == &cartsave_sms) ? EMU_OWNER_SMS : (s == &cartsave_nes) ? EMU_OWNER_NES : EMU_OWNER_NONE;
+    if (owner != EMU_OWNER_NONE && s->path[0] && emu_machine_ram_owner() != owner) cartsave_detach(s);
     return s->path[0] && s->touched;
 }
 

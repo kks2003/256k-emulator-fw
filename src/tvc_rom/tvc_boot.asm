@@ -61,7 +61,7 @@ PAPER_VAR                   equ $0B4E
 BORDER_VAR                  equ $0B4F
 
 ; Menu kinezet
-MENU_ITEMS                  equ 15
+MENU_ITEMS                  equ 16
 MENU_ENTRY                  equ 5      ; gyorsgomb + kezelo + szoveg
 MENU_ROW0                   equ 4
 MENU_COL                    equ 2
@@ -760,6 +760,10 @@ start_cpc:
 	ld a, 15                   ; Amstrad CPC 6128 (ROM-ok a pendrive-rol)
 	jr launch_emu
 
+start_nes:
+	ld a, 2                    ; Nintendo NES (.NES a pendrive-rol)
+	jr launch_emu
+
 start_gg:
 	ld a, 13                   ; Sega Game Gear (cartridge a pendrive-rol)
 	jr launch_emu
@@ -919,11 +923,10 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.18.0 USB pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.19.0 USB pendrive", 0
 	db 2, 3, INK_TITLE, "==============================", 0
-	db 2, 19, INK_TITLE, "==============================", 0
-	db 2, 20, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
-	db 2, 21, INK_TEXT, "Gomb: 1-9,M,S,G,J,A ESC: BASIC", 0
+	db 2, 20, INK_TITLE, "==============================", 0
+	db 2, 21, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
 	db 0
 
 ; Menupontok: gyorsgomb, kezelo, szoveg (24 karakterre kitoltve)
@@ -961,6 +964,9 @@ menu_table:
 	db 'S'
 	dw start_sms
 	dw txt_sms
+	db 'N'
+	dw start_nes
+	dw txt_nes
 	db 'G'
 	dw start_gg
 	dw txt_gg
@@ -985,6 +991,7 @@ txt_sg1000:    db "Sega SG-1000            ", 0
 txt_coleco:    db "ColecoVision            ", 0
 txt_msx:       db "MSX1 (C-BIOS)           ", 0
 txt_sms:       db "Sega Master System      ", 0
+txt_nes:       db "Nintendo NES            ", 0
 txt_gg:        db "Sega Game Gear          ", 0
 txt_jupace:    db "Jupiter Ace             ", 0
 txt_cpc:       db "Amstrad CPC 6128        ", 0
