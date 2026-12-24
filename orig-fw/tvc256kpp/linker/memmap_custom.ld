@@ -24,8 +24,9 @@
 MEMORY
 {
     /* 256k-emulator-fw: firmware slot 1 - linked to run at flash offset
-       512 kB (see src/fw_select.h), below the LittleFS drive at 1 MB */
-    FLASH(rx) : ORIGIN = 0x10080000, LENGTH = 512k
+       512 kB (see src/fw_select.h), below the LittleFS drive at 1 MB. The last
+       4 kB sector (0x100FF000) holds the mouse speed setting. */
+    FLASH(rx) : ORIGIN = 0x10080000, LENGTH = 508k
     RAM(rwx) : ORIGIN =  0x20000000, LENGTH = 512k
     SCRATCH_X(rwx) : ORIGIN = 0x20080000, LENGTH = 4k
     SCRATCH_Y(rwx) : ORIGIN = 0x20081000, LENGTH = 4k
