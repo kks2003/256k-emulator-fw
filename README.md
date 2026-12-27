@@ -259,7 +259,7 @@ A fordítás kimenetei:
 
 ## ⚡ Flashelés a kártyára
 
-A lefordított, kártyán kipróbált firmware: [`firmware/256k-multi-fw-v0.22.2.uf2`](firmware/256k-multi-fw-v0.22.2.uf2) (a fájl oldalán a letöltés gombbal menthető). Fordítani nem kell hozzá semmit.
+A lefordított, kártyán kipróbált firmware: [`firmware/256k-multi-fw-v0.24.1.uf2`](firmware/256k-multi-fw-v0.24.1.uf2) (a fájl oldalán a letöltés gombbal menthető). Fordítani nem kell hozzá semmit.
 
 1. Vedd ki a kártyát a TVC-ből és kösd össze a PC-vel USB-C kábelen keresztül.
 2. Helyezd BOOT módba (nyomd le a `BOOT` és `RST` gombokat, engedd fel a `RST`-t, majd a `BOOT`-ot).
