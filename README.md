@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.24.0`** – 15 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Sinclair ZX81, Amstrad CPC 6128), USB pendrive-ról betöltve, lemezes mód a TVC saját VT-DOS és UPM rendszeréhez, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.24.1`** – 15 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Sinclair ZX81, Amstrad CPC 6128), USB pendrive-ról betöltve, lemezes mód a TVC saját VT-DOS és UPM rendszeréhez, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -195,6 +195,7 @@ Ez nem emulált gép: a rendszer magán a TVC-n fut, a kártya pedig úgy viselk
 - **ROM-ok a pendrive `/roms/` mappájában** (mind 16 kB): `hbf.rom` (az 1.2-es lemez-ROM, mindkét rendszerhez ez kell), `vtdos12.rom` és `upm.rom` (a programmodulok, `.crt` kiterjesztéssel is jók).
 - **Indítás:** a menüben V vagy U, majd a Commanderben a lemezkép: **RETURN** = az A: meghajtóba és indul, **B** = a B: meghajtóba (ezt előbb). 360 és 720 kB-os képek.
 - **RESET:** a rendszer újraindul ugyanazokkal a lemezekkel. RESET, és közben **ESC** nyomva: vissza a normál kártyához (`EXT 0` = menü). RESET **SPACE**-szel: BASIC a lemezkártyával.
+- **VT-DOS `BASIC` parancs:** a TVC BASIC-be lép, a lemezegység ott is használható (`SAVE`, `LOAD`). Vissza a VT-DOS-ba: kétszer RESET.
 - **Írás:** a lemezekre írni is lehet (a VT-DOS `FORMAT` is működik, a 360 kB-os kép ilyenkor 720 kB-os lesz). A változást a kártya az utolsó írás után kb. 1 másodperccel menti a pendrive-on lévő `.DSK` fájlba, ezért kikapcsolás vagy a pendrive kihúzása előtt várj 2-3 másodpercet. Csak olvasható fájl = írásvédett lemez.
 - **Lemezcsere futás közben: LOCK+ESC** – megnyílik a Commander, a TVC addig áll. RETURN = A:, B = B:, ESC = vissza a DOS-hoz. UPM alatt a csere után nyomj CTRL+C-t.
 - **A lemezkép fájljai:** a Commanderben **T** megnyitja a kijelölt lemezképet: RETURN kimásolja a fájlt a pendrive-ra (a lemezkép mellé), **B** pendrive-ról másol a lemezre, **D** (kétszer) töröl, ESC vissza. **N** új, üres 720 kB-os lemezt készít (VT-DOS vagy UPM formátumút, amelyik menüpontból nyitottad).

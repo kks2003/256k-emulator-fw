@@ -12,6 +12,7 @@
 PORT_BANK     equ 9
 HBF_SLOT_MEM  equ $DFFE        ; disk ROM variables: slot bits for port 3,
 HBF_IO_BASE   equ $D02B        ; I/O base of the card
+DOSCART       equ $DFF2        ; 0: the BASIC command of VT-DOS restarted the TVC
 HBF_INIT_END  equ $C311        ; last step of the disk ROM's init
 COLD_FLAG     equ $0B22
 STUB_RAM      equ $8F00        ; U2
@@ -58,6 +59,9 @@ hook:
 	bit 5, b
 	jr z, .basic
 	in a, (c)
+	or a
+	jr z, .basic
+	ld a, (DOSCART)
 	or a
 	jr z, .basic
 	push bc
