@@ -6,11 +6,15 @@
 // Parts of hbf_boot.asm: offset and length at the start of the binary
 #define UPM_SUM         0xABE89B6Du     // of the known UPM module
 
-enum { PART_HOOK, PART_VT_LOADER, PART_UPM_LOADER, PART_STUBS };
+enum { PART_HOOK, PART_VT_LOADER, PART_UPM_LOADER, PART_STUBS, PART_VT_KEYS, PART_UPM_KEYS };
 #define HOOK_ADDRESS    0x0F00u     // in the disk ROM
 #define VT_LOADER_AT    0x0E80u     // unused bytes of the modules
 #define UPM_LOADER_AT   0x0400u
 #define VT_STUBS_AT     0x3D40u
+#define VT_KEYS_AT      0x1000u     // seen at $D000
+#define UPM_KEYS_AT     0x0600u     // seen at $4600
+#define VT_SCAN_END     0x06B2u
+#define UPM_SCAN_END    0x12A0u     // DJNZ / RET of the keyboard scans
 
 // Addresses in page 0 (hbf_boot.asm prints them)
 #define STUB_ENTER      0x3D43u
@@ -49,6 +53,16 @@ static bool filled(const uint8_t *p, uint8_t v, size_t n) {
     return true;
 }
 
+// The keyboard scan goes on at address `to` (KEYS_CODE in hbf_boot.asm)
+static bool hook_keys(uint8_t *end, uint16_t to) {
+    static const uint8_t expected[] = { 0x23, 0x10, 0xF5, 0xC9 };
+    if (memcmp(end - 1, expected, sizeof(expected))) return false;
+    end[0] = 0xC3;
+    end[1] = (uint8_t)to;
+    end[2] = (uint8_t)(to >> 8);
+    return true;
+}
+
 static const char *prepare_rom(uint8_t *rom, uint16_t loader) {
     static const uint8_t last_step[] = { 0xF6, 0x80, 0xCD, 0x11, 0xC3 };
     if (memcmp(rom, "MOPS\x04""DISK", 9) || memcmp(rom + 0x30C, last_step, sizeof(last_step)) ||
@@ -56,7 +70,7 @@ static const char *prepare_rom(uint8_t *rom, uint16_t loader) {
     rom[0x30F] = HOOK_ADDRESS & 0xFF;
     rom[0x310] = 0xC0 | (HOOK_ADDRESS >> 8);
     put_part(PART_HOOK, rom + HOOK_ADDRESS);
-    size_t src = HOOK_ADDRESS + word(18);
+    size_t src = HOOK_ADDRESS + word(26);
     rom[src] = (uint8_t)loader;
     rom[src + 1] = (uint8_t)(loader >> 8);
     return NULL;
@@ -79,6 +93,8 @@ static const char *prepare_vtdos(uint8_t *m) {
     }
     put_part(PART_STUBS, m + VT_STUBS_AT);
     put_part(PART_VT_LOADER, m + VT_LOADER_AT);
+    if (!hook_keys(m + VT_SCAN_END, 0xC000u + VT_KEYS_AT)) return err;
+    put_part(PART_VT_KEYS, m + VT_KEYS_AT);
     // IM 2 while the window shows the module: table $DE00-$DF00 -> $DDDD
     static const uint8_t handler[] = {
         0xF5, 0xE5,                                             // PUSH AF, PUSH HL
@@ -113,6 +129,8 @@ static const char *prepare_upm(uint8_t *m) {
     static const uint8_t constat[] = { 0x3A, 0xEB, 0xFE, 0xB7, 0xC9 };
     memcpy(m + 0x37F5, constat, sizeof(constat));   // the stack may be in U1 here
     put_part(PART_UPM_LOADER, m + UPM_LOADER_AT);
+    if (!hook_keys(m + UPM_SCAN_END, 0x4000u + UPM_KEYS_AT)) return err;
+    put_part(PART_UPM_KEYS, m + UPM_KEYS_AT);
     return NULL;
 }
 

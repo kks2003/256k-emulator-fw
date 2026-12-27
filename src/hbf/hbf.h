@@ -10,12 +10,14 @@
 //   I/O x0-x3    WD1793   x4 W: drive, side, motor  R: DRQ (bit 7), INTRQ (bit 0)
 //   I/O x8 W     ROM page (bits 5-4)
 // and one register of our own, for the DOS modules (see hbf_boot.asm):
-//   I/O x9 W     window: 0 disk ROM/RAM, 1-2 half of the module, $F0 leave
+//   I/O x9 W     window: 0 disk ROM/RAM, 1-2 half of the module, $F0 leave,
+//                $E1 Commander: until x12 reads 0, x10/x11 W are the keyboard rows
 //          R     1: start the DOS module
-// The disks are .DSK images (raw sectors) in PSRAM, read only for now.
+// The disks are .DSK images (raw sectors) in PSRAM; disk_mode.c writes the changed
+// sectors back to the pendrive.
 //
 // hbf_mem_* and hbf_io_* are called from the TVC bus interrupt on Core 1 and use
-// SRAM only; hbf_poll() on Core 0 copies the wanted sector out of the PSRAM.
+// SRAM only; hbf_poll() on Core 0 copies the sectors from and to the PSRAM.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -27,7 +29,8 @@
 #define HBF_IMAGE_MAX  (1u << 20)
 
 typedef struct {
-    const uint8_t *image;       // NULL: no disk
+    uint8_t *image;             // NULL: no disk
+    bool writable;
     uint8_t cylinders, heads, sectors;
     uint8_t head_pos;           // physical position of an 80 track drive
 } hbf_drive_t;
@@ -39,6 +42,9 @@ typedef struct {
     volatile uint32_t rom_page; // offset in rom
     volatile uint8_t bank;      // register x9
     volatile bool leave;        // the TVC goes back to the menu
+    volatile bool pause;        // the TVC waits while the Commander is open
+    uint8_t key_row;
+    volatile uint8_t *keys;     // 16 rows, for the Commander
     const uint8_t *volatile low;    // $C000-$CFFF and
     const uint8_t *volatile high;   // $D000-$DFFF as the TVC reads them
     hbf_drive_t drive[HBF_DRIVES];
@@ -51,6 +57,13 @@ typedef struct {
     // the number of the request (served, last); all other registers are Core 1's
     volatile bool wanted, found;
     volatile uint32_t request, served;
+    // The other way: Core 1 has filled the buffer (store), Core 0 has copied it (stored)
+    volatile uint32_t store, stored, store_lba;
+    volatile uint8_t store_drive;
+    enum { HBF_IDLE = 0, HBF_NEXT_SECTOR, HBF_END, HBF_TRACK } volatile after_store;
+    // Write track (formatting)
+    uint16_t track_pos;
+    uint8_t mark, id[4], id_pos;        // mark: FE = reading an ID, FB = the data
     uint8_t buffer[512];
 } hbf_t;
 
@@ -61,7 +74,10 @@ void hbf_init(uint8_t *rom, uint8_t *ram, const uint8_t *module);
 void hbf_reset(void);           // TVC RESET
 
 // Put a disk image into a drive (0 = A). NULL on success or an error text.
-const char *hbf_insert(int drive, const uint8_t *image, size_t size);
+const char *hbf_insert(int drive, uint8_t *image, size_t size, bool writable);
+
+// Core 0, from hbf_poll(): a sector of the image has changed (disk_mode.c)
+void hbf_sector_written(int drive, uint32_t lba);
 
 void hbf_poll(void);            // Core 0, as often as possible
 

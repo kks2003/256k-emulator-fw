@@ -18,6 +18,8 @@
 #include "zx81/zx81.h"
 #include <string.h>
 #include "hbf/disk_mode.h"
+#include "hbf/hbf.h"
+#include "hbf/image_fs.h"
 #include <stdio.h>
 #include "pico/stdlib.h"
 #include <stdarg.h>
@@ -102,7 +104,18 @@ static bool is_disk_mode(void) {
     return mode == COMMANDER_MODE_VTDOS || mode == COMMANDER_MODE_UPM;
 }
 
+// Disk modes: the files in an image, and the choice of a file to put into it
+static enum { VIEW_DRIVE = 0, VIEW_IMAGE, VIEW_PICK } view = VIEW_DRIVE;
+static bool letter_latched = true;      // T N D B, one press = one action
+static int delete_asked = -1;           // D was pressed once on this file
+static image_fs_t image_fs;
+static char image_folder[128];          // where the image file is
+static char image_title[128];           // its name and the folder in it
+static uint32_t image_parents[8];       // the folders above the one shown
+static int image_depth = 0;
+
 static bool is_listed_file(const char *name) {
+    if (view == VIEW_PICK) return true;
     const char *e = mode_info[mode].exts;
     while (*e) {
         char ext[8];
@@ -238,10 +251,16 @@ static void select_by_name(const char *name) {
 
 static bool dir_error = false;    // status_msg is about reading the folder
 
+static void list_image(void);
+
 static void reload_directory(void) {
     file_count = 0;
     selected_idx = 0;
     scroll_offset = 0;
+    if (view == VIEW_IMAGE) {
+        list_image();
+        return;
+    }
 
     if (!usb_is_drive_mounted()) {
         return;
@@ -333,6 +352,12 @@ void commander_open(void) {
     esc_latched = true;
     save_latched = true;
     b_latched = true;
+    letter_latched = true;
+    if (view != VIEW_DRIVE) {           // (left by a RESET)
+        view = VIEW_DRIVE;
+        disk_mode_edit_end();
+        strcpy(current_path, image_folder);
+    }
     status_msg[0] = '\0';
     bool saved = cartsave_flush();      // the game's battery RAM, before another one is loaded
     reload_directory();
@@ -549,8 +574,299 @@ static void quick_save(const spectrum_t *spec) {
     status_good = true;
 }
 
+// --- the files in a disk image ---------------------------------------------------
+// The list has the names as for the pendrive; the place of the directory entry is
+// behind the (short) name.
+#define IMAGE_AT_OFFSET 16
+
+static void add_image_entry(const char *name, bool dir, uint32_t at) {
+    add_entry(name, dir);
+    memcpy(name_slot(entries[file_count - 1]) + IMAGE_AT_OFFSET, &at, sizeof(at));
+}
+
+static void list_image(void) {
+    uint32_t pos = 0;
+    image_file_t f;
+    if (image_depth) add_entry("..", true);
+    while (file_count < MAX_FILES && image_fs_next(&image_fs, &pos, &f)) add_image_entry(f.name, f.dir, f.at);
+    sort_entries();
+    select_by_name(reselect);
+}
+
+// false: nothing selected
+static bool selected_image_file(image_file_t *f) {
+    if (selected_idx >= file_count || strcmp(file_name(selected_idx), "..") == 0) return false;
+    uint32_t at;
+    memcpy(&at, name_slot(entries[selected_idx]) + IMAGE_AT_OFFSET, sizeof(at));
+    return image_fs_get(&image_fs, at, f);
+}
+
+static void path_in(char *out, size_t size, const char *folder, const char *name) {
+    size_t len = strlen(folder);
+    snprintf(out, size, "%s%s%s", folder, len && folder[len - 1] == '/' ? "" : "/", name);
+}
+
+static void good_status(const char *fmt, const char *arg) {
+    set_status(fmt, arg);
+    status_good = true;
+}
+
+static void open_image(void) {
+    char path[sizeof(current_path) + MAX_NAME_LEN + 2];
+    if (selected_idx >= file_count || is_directory(selected_idx)) return;
+    const char *name = file_name(selected_idx);
+    path_in(path, sizeof(path), current_path, name);
+    uint8_t *img;
+    size_t max_size, size;
+    const char *err = disk_mode_edit(path, &img, &max_size, &size);
+    if (!err && size == 0) {
+        if (!load_file_to_psram(path, img, max_size, &size)) return;
+        err = disk_mode_edit_loaded(path, size);
+    }
+    if (!err) err = image_fs_open(&image_fs, img, (uint32_t)size, disk_mode_edit_changed);
+    if (err) {
+        set_status("%s", err);
+        return;
+    }
+    strcpy(image_folder, current_path);
+    snprintf(image_title, sizeof(image_title), "%s", name);
+    snprintf(reselect, sizeof(reselect), "%s", name);
+    status_msg[0] = '\0';
+    image_depth = 0;
+    view = VIEW_IMAGE;
+    reload_directory();
+}
+
+// Changes go to the pendrive at once; ok_msg is the message if that worked
+static void save_image(const char *ok_msg, const char *arg) {
+    if (disk_mode_edit_in_drive()) image_fs_new_id(&image_fs, time_us_32());
+    set_status("Mentés a pendrive-ra...");
+    show_now();
+    if (disk_mode_flush()) good_status(ok_msg, arg);
+    else set_status("A lemezkép mentése sikertelen!");
+}
+
+static void close_image(void) {
+    if (!disk_mode_edit_end()) {
+        static bool warned;
+        warned = !warned;
+        if (warned) {
+            set_status("Nincs mentve! ESC: eldobja");
+            return;
+        }
+    }
+    view = VIEW_DRIVE;
+    strcpy(current_path, image_folder);
+    snprintf(reselect, sizeof(reselect), "%.*s", (int)strcspn(image_title, "/"), image_title);
+    status_msg[0] = '\0';
+    reload_directory();
+}
+
+static void enter_image_folder(void) {
+    image_file_t f;
+    char *slash;
+    if (strcmp(file_name(selected_idx), "..") == 0) {
+        image_fs.folder = image_parents[--image_depth];
+        slash = strrchr(image_title, '/');
+        snprintf(reselect, sizeof(reselect), "%s", slash + 1);
+        *slash = '\0';
+    } else {
+        size_t len = strlen(image_title);
+        if (!selected_image_file(&f)) return;
+        if (image_depth >= 8 || len + strlen(f.name) + 2 > sizeof(image_title)) {
+            set_status("Túl mély mappa");
+            return;
+        }
+        image_parents[image_depth++] = image_fs.folder;
+        image_fs.folder = f.start;
+        snprintf(image_title + len, sizeof(image_title) - len, "/%s", f.name);
+        reselect[0] = '\0';
+    }
+    status_msg[0] = '\0';
+    reload_directory();
+}
+
+// Image -> pendrive, next to the image
+static void copy_out(void) {
+    image_file_t f;
+    char path[sizeof(image_folder) + 16], name[13];
+    if (!selected_image_file(&f)) return;
+    strcpy(name, f.name);
+    for (char *p = name; *p; p++) if (strchr("*?<>|\"/\\:", *p)) *p = '_';
+    path_in(path, sizeof(path), image_folder, name);
+    FIL fil;
+    FRESULT res = f_open(&fil, path, FA_WRITE | FA_CREATE_NEW);
+    if (res == FR_EXIST) {
+        set_status("Már van a pendrive-on ilyen");
+        return;
+    }
+    if (res == FR_OK) {
+        set_status("Másolás...");
+        show_now();
+        uint32_t done = 0;
+        while (done < f.size && res == FR_OK) {
+            UINT put = 0;
+            size_t n = image_fs_read(&image_fs, &f, done, sna_buffer, sizeof(sna_buffer));
+            if (n == 0) break;
+            res = f_write(&fil, sna_buffer, (UINT)n, &put);
+            if (res == FR_OK && put != n) res = FR_DENIED;
+            done += (uint32_t)n;
+        }
+        FRESULT closed = f_close(&fil);
+        if (res == FR_OK) res = closed;
+        if (res != FR_OK || done < f.size) {
+            f_unlink(path);
+            if (res == FR_OK) {
+                set_status("Hibás fájl a lemezen");
+                return;
+            }
+        }
+    }
+    if (res == FR_DENIED) set_status("Megtelt / írásvédett pendrive");
+    else if (res != FR_OK) set_status("Írási hiba (%d)", (int)res);
+    else good_status("A pendrive-on: %s", name);
+}
+
+// Pendrive -> image (VIEW_PICK, the selected file)
+static void copy_in(void) {
+    char path[sizeof(current_path) + MAX_NAME_LEN + 2];
+    FILINFO info;
+    FIL fil;
+    image_file_t f;
+    path_in(path, sizeof(path), current_path, file_name(selected_idx));
+    FRESULT res = f_stat(path, &info);
+    if (res == FR_OK) res = f_open(&fil, path, FA_READ);
+    if (res != FR_OK) {
+        set_status("Nem nyitható meg (%d)", (int)res);
+        return;
+    }
+    const char *err = info.fsize > HBF_IMAGE_MAX ? "Nem fér rá a lemezre"
+                    : image_fs_create(&image_fs, file_name(selected_idx), (uint32_t)info.fsize, info.fdate, info.ftime, &f);
+    if (err) {
+        f_close(&fil);
+        set_status("%s", err);
+        return;
+    }
+    set_status("Másolás...");
+    show_now();
+    for (uint32_t done = 0; done < info.fsize && res == FR_OK; ) {
+        UINT got = 0;
+        res = f_read(&fil, sna_buffer, sizeof(sna_buffer), &got);
+        if (res == FR_OK && (got == 0 || image_fs_write(&image_fs, &f, done, sna_buffer, got) != got)) res = FR_INT_ERR;
+        done += got;
+    }
+    f_close(&fil);
+    if (res != FR_OK) {
+        image_fs_delete(&image_fs, &f);
+        set_status("Olvasási hiba (%d)", (int)res);
+        return;
+    }
+    snprintf(reselect, sizeof(reselect), "%s", f.name);
+    save_image("A lemezen: %s", f.name);
+    view = VIEW_IMAGE;
+    reload_directory();
+}
+
+static bool image_writable(void) {
+    if (disk_mode_edit_writable()) return true;
+    set_status("A lemezkép írásvédett");
+    return false;
+}
+
+static void delete_from_image(void) {
+    image_file_t f;
+    bool sure = delete_asked == selected_idx;
+    delete_asked = -1;
+    if (!selected_image_file(&f) || !image_writable()) return;
+    if (!sure && !f.dir) {
+        set_status("Törlöd? Még egy D: igen");
+        delete_asked = selected_idx;
+        return;
+    }
+    const char *err = image_fs_delete(&image_fs, &f);
+    if (err) {
+        set_status("%s", err);
+        return;
+    }
+    // the bar goes to the next file
+    snprintf(reselect, sizeof(reselect), "%s", selected_idx + 1 < file_count ? file_name(selected_idx + 1) : "");
+    save_image("Törölve: %s", f.name);
+    reload_directory();
+}
+
+static void new_disk(void) {
+    char name[16], path[sizeof(current_path) + sizeof(name)];
+    FILINFO info;
+    FRESULT res = FR_OK;
+    for (int i = 1; i <= 99 && res == FR_OK; i++) {
+        snprintf(name, sizeof(name), "LEMEZ%02d.DSK", i);
+        path_in(path, sizeof(path), current_path, name);
+        res = f_stat(path, &info);
+    }
+    if (res == FR_OK) {
+        set_status("Már van 99 új lemez");
+        return;
+    }
+    set_status("Új lemez készül...");
+    show_now();
+    const char *err = disk_mode_new_disk(path, mode == COMMANDER_MODE_UPM);
+    if (err) {
+        set_status("%s", err);
+        return;
+    }
+    snprintf(reselect, sizeof(reselect), "%s", name);
+    reload_directory();
+    good_status("Új üres lemez: %s", name);
+}
+
+// ESC / LOCK: one step back
+static void step_back(void) {
+    if (view == VIEW_PICK) {
+        view = VIEW_IMAGE;
+        status_msg[0] = '\0';
+        reload_directory();
+    } else if (view == VIEW_IMAGE) {
+        close_image();
+    } else {
+        commander_close();
+    }
+}
+
+// Letters of the disk modes; true: a key was handled
+static bool disk_letters(const uint8_t *m) {
+    bool t = m[2] & 0x01, n = m[6] & 0x10, d = m[4] & 0x02, b = m[6] & 0x01;
+    if (!(t || n || d || (b && view != VIEW_DRIVE))) {
+        letter_latched = false;
+        return false;
+    }
+    if (letter_latched) return false;
+    letter_latched = true;
+    if (!usb_is_drive_mounted()) return true;
+    if (view == VIEW_DRIVE) {
+        if (t) open_image();
+        else if (n) new_disk();
+    } else if (view == VIEW_IMAGE) {
+        if (d) delete_from_image();
+        else if (b && image_writable()) {
+            view = VIEW_PICK;
+            strcpy(current_path, image_folder);
+            reselect[0] = '\0';
+            status_msg[0] = '\0';
+            reload_directory();
+        }
+    }
+    b_latched = true;
+    return true;
+}
+
 static void load_selected_file(spectrum_t *spec) {
     if (file_count == 0 || selected_idx >= file_count) return;
+
+    if (view == VIEW_IMAGE) {
+        if (is_directory(selected_idx)) enter_image_folder();
+        else copy_out();
+        return;
+    }
 
     if (is_directory(selected_idx)) {
         // Directory navigation
@@ -582,6 +898,11 @@ static void load_selected_file(spectrum_t *spec) {
         return;
     }
 
+    if (view == VIEW_PICK) {
+        copy_in();
+        return;
+    }
+
     strcpy(reselect, file_name(selected_idx));      // the bar comes back here
 
     char full_path[sizeof(current_path) + MAX_NAME_LEN + 2];
@@ -593,10 +914,15 @@ static void load_selected_file(spectrum_t *spec) {
     if (is_disk_mode()) {
         // RETURN: disk A: and start; B: only puts the disk into drive B:
         size_t max_size = 0, size = 0;
-        uint8_t *dst = disk_mode_image_buffer(target_drive, &max_size);
+        uint8_t *dst = NULL;
+        const char *err = disk_mode_image_buffer(target_drive, &dst, &max_size);
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
         if (!load_file_to_psram(full_path, dst, max_size, &size)) return;
         disk_name[target_drive][0] = '\0';
-        const char *err = disk_mode_insert(target_drive, size);
+        err = disk_mode_insert(target_drive, full_path, size);
         if (!err) {
             // cut to the line, not inside a letter
             char *n = disk_name[target_drive];
@@ -607,14 +933,17 @@ static void load_selected_file(spectrum_t *spec) {
                 n[l] = '\0';
             }
         }
-        if (!err && target_drive == 0) {
+        if (!err && target_drive == 0 && !disk_mode_active) {
             err = disk_mode_start(mode == COMMANDER_MODE_UPM ? HBF_UPM : HBF_VTDOS);
         }
         if (err) {
             set_status("%s", err);
             return;
         }
-        if (target_drive == 0) {
+        if (disk_mode_active) {             // opened by LOCK + ESC
+            set_status("Rendben, %s lemez betéve", target_drive ? "B:" : "A:");
+            status_good = true;
+        } else if (target_drive == 0) {
             set_status("Rendben, a TVC újraindul...");
             show_now();
             sleep_ms(1200);             // (the TVC waits for disk_mode_ready)
@@ -767,7 +1096,7 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
     static int retry_wait = 0;      // empty list: look again once a second only
     bool is_mounted = usb_is_drive_mounted();
     if (retry_wait > 0) retry_wait--;
-    if (is_mounted && (!was_mounted || (file_count == 0 && retry_wait == 0))) {
+    if (is_mounted && (!was_mounted || (file_count == 0 && retry_wait == 0 && view != VIEW_IMAGE))) {
         was_mounted = true;
         retry_wait = 50;
         reload_directory();
@@ -785,7 +1114,8 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
     if (r6 & 0x20) {
         if (!lock_latched) {
             lock_latched = true;
-            commander_close();
+            step_back();
+            input_cooldown = 12;
             return;
         }
     } else {
@@ -796,7 +1126,8 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
     if (r7 & 0x08) {
         if (!esc_latched) {
             esc_latched = true;
-            commander_close();
+            step_back();
+            input_cooldown = 12;
             return;
         }
     } else {
@@ -816,7 +1147,11 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
     }
 
     // B (row 6, bit 0): the disk goes to drive B:
-    if ((r6 & 0x01) && is_disk_mode()) {
+    if (is_disk_mode() && disk_letters(tvc_matrix)) {
+        input_cooldown = 12;
+        return;
+    }
+    if ((r6 & 0x01) && is_disk_mode() && view == VIEW_DRIVE) {
         if (!b_latched) {
             b_latched = true;
             if (file_count > 0 && selected_idx < file_count && !is_directory(selected_idx)) {
@@ -835,6 +1170,8 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         input_cooldown--;
         return;
     }
+
+    if ((r8 | r5 | r7) != 0) delete_asked = -1;
 
     // UP: TVC Cursor/Joystick Up (Row 8, Bit 1) or '7' (Row 1, Bit 7) or 'W' (Row 2, Bit 2)
     if ((r8 & 0x02) || (tvc_matrix[1] & 0x80) || (tvc_matrix[2] & 0x04)) {
@@ -1063,18 +1400,21 @@ void commander_render(uint8_t *fb) {
     char buf[160];
 
     // Title bar (row 1)
-    snprintf(buf, sizeof(buf), "USB COMMANDER - %s", mode_info[mode].title);
-    int len = (int)strlen(buf);
+    if (view == VIEW_IMAGE) snprintf(buf, sizeof(buf), "LEMEZKÉP TARTALMA");
+    else if (view == VIEW_PICK) snprintf(buf, sizeof(buf), "MIT MÁSOLJAK A LEMEZRE?");
+    else snprintf(buf, sizeof(buf), "USB COMMANDER - %s", mode_info[mode].title);
+    uint8_t title[TEXT_COLS];
+    int len = to_glyphs(buf, title, TEXT_COLS);
     int pad = (TEXT_COLS - len) / 2;
     if (pad < 0) pad = 0;
     for (int i = 0; i < pad; i++) draw_glyph(fb, 1 + i, 1, ' ', C_SEL_FG, C_TITLE);
     draw_text(fb, 1 + pad, 1, buf, TEXT_COLS - pad, C_SEL_FG, C_TITLE);
 
     // Folder (row 2): the end of the path if it is too long
-    const char *path = current_path;
+    const char *path = view == VIEW_IMAGE ? image_title : current_path;
     if (path[0] == '0' && path[1] == ':') path += 2;
     uint8_t g[TEXT_COLS + 2];
-    draw_text(fb, 1, 2, "Mappa: ", 7, C_FRAME, C_BG);
+    draw_text(fb, 1, 2, view == VIEW_IMAGE ? "Lemez: " : "Mappa: ", 7, C_FRAME, C_BG);
     uint8_t pg[128];
     int pn = to_glyphs(path, pg, sizeof(pg));
     int room = TEXT_COLS - 7;
@@ -1094,7 +1434,7 @@ void commander_render(uint8_t *fb) {
         if (i == 0 && !usb_is_drive_mounted()) {
             draw_text(fb, 1, row, " Nincs pendrive csatlakoztatva", TEXT_COLS, C_ERROR, C_BG);
         } else if (i == 0 && file_count == 0) {
-            draw_text(fb, 1, row, "  Nincs betölthető fájl", TEXT_COLS, C_TEXT, C_BG);
+            draw_text(fb, 1, row, view == VIEW_IMAGE ? "  Üres lemez" : "  Nincs betölthető fájl", TEXT_COLS, C_TEXT, C_BG);
         } else if (usb_is_drive_mounted() && idx < file_count) {
             draw_entry(fb, row, idx);
         } else {
@@ -1108,23 +1448,40 @@ void commander_render(uint8_t *fb) {
     if (file_count > 0 && usb_is_drive_mounted()) snprintf(buf, sizeof(buf), "%d/%d%s", selected_idx + 1, file_count,
                                  file_count >= MAX_FILES ? "+" : "");
     else buf[0] = '\0';
-    int ext_len = (int)strlen(mode_info[mode].exts);
+    char free_text[24];
+    const char *exts = view == VIEW_PICK ? "" : mode_info[mode].exts;
+    if (view == VIEW_IMAGE) {
+        snprintf(free_text, sizeof(free_text), "%u kB szabad", (unsigned)(image_fs_free(&image_fs) / 1024));
+        exts = free_text;
+    }
+    int ext_len = (int)strlen(exts);
     int n = draw_text(fb, 1, row, buf, TEXT_COLS - ext_len - 1, C_DIM, C_BG);
     (void)n;
     draw_text(fb, 1 + TEXT_COLS - ext_len - 1, row, " ", 1, C_DIM, C_BG);
-    draw_text(fb, 1 + TEXT_COLS - ext_len, row, mode_info[mode].exts, ext_len, C_DIM, C_BG);
+    draw_text(fb, 1 + TEXT_COLS - ext_len, row, exts, ext_len, C_DIM, C_BG);
 
-    // Help (rows 22..23)
-    draw_text(fb, 1, row + 1, "FEL/LE: lép   BAL/JOBB: lapoz", TEXT_COLS, C_FRAME, C_BG);
-    draw_text(fb, 1, row + 2, is_disk_mode() ? "RETURN: indít  ALT+ESC: menü" : "RETURN/TŰZ: betölt ESC: vissza", TEXT_COLS, C_FRAME, C_BG);
-
-    char b_line[48] = "B gomb: lemez a B:-be is";
-    if (disk_mode_has_disk(1)) snprintf(b_line, sizeof(b_line), "B: %s", disk_name[1]);
-
-    // Status line (row 25): the last error or the name of the save, if any
-    draw_text(fb, 1, row + 3, mode == COMMANDER_MODE_SPECTRUM ? "M: játékállás mentése (.SNA)"
-              : is_disk_mode() ? b_line : "",
-              TEXT_COLS, C_FRAME, C_BG);
+    // Help (rows 22..24); row 25 is the status line: the last error or message
+    const char *help[3] = { "FEL/LE: lép   BAL/JOBB: lapoz", "RETURN/TŰZ: betölt ESC: vissza",
+                            mode == COMMANDER_MODE_SPECTRUM ? "M: játékállás mentése (.SNA)" : "" };
+    char b_line[48];
+    if (view == VIEW_IMAGE) {
+        help[0] = "RETURN: másolás a pendrive-ra";
+        help[1] = "B: fájl a lemezre   D: törlés";
+        help[2] = "ESC: vissza";
+    } else if (view == VIEW_PICK) {
+        help[0] = "RETURN: másolás a lemezre";
+        help[1] = "";
+        help[2] = "ESC: mégsem";
+    } else if (is_disk_mode()) {
+        help[0] = disk_mode_active ? "RETURN: A:-ba   B: B:-be" : "RETURN: A:-ba, indít  B: B:-be";
+        help[1] = "T: tartalom   N: új lemez";
+        help[2] = disk_mode_active ? "ESC: vissza" : "ALT+ESC: menü";
+        if (disk_mode_has_disk(1)) {
+            snprintf(b_line, sizeof(b_line), "B: %s", disk_name[1]);
+            help[2] = b_line;
+        }
+    }
+    for (int i = 0; i < 3; i++) draw_text(fb, 1, row + 1 + i, help[i], TEXT_COLS, C_FRAME, C_BG);
     draw_status(fb);
     shown_fb = fb;                      // (main.c shows it at once)
 }

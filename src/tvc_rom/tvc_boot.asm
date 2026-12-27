@@ -966,7 +966,7 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.23.3 USB pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.24.0 USB pendrive", 0
 	db 2, 22, INK_TITLE, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
 	db 0
 

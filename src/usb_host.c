@@ -1,4 +1,5 @@
 #include "usb_host.h"
+#include "hbf/disk_mode.h"
 #include "tusb.h"
 #include "pio_usb.h"
 #include "ff.h"
@@ -78,6 +79,7 @@ void usb_host_poll(void) {
 
 void main_loop_task(void) {
     core0_heartbeat++;
+    disk_mode_service();                    // the TVC may use its disks meanwhile
     tuh_task();
 }
 

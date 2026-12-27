@@ -741,7 +741,19 @@ static void process_emu_command(void) {
     }
 }
 
+// The TVC runs VT-DOS or UPM and the Commander is not open over it
+static inline bool disk_mode_idle(void) {
+    return disk_mode_active && !hbf.pause;
+}
+
 static bool reset_pressed_latched = false;
+
+// Called while the pendrive works too (usb_host.c): a RESET must not be missed
+void disk_mode_service(void) {
+    if (!disk_mode_active) return;
+    if (gpio_get(PIN_RESET) == 0) hbf_reset();
+    hbf_poll();
+}
 
 static void check_tvc_reset(void) {
     if (gpio_get(PIN_RESET) == 0) {
@@ -885,11 +897,25 @@ int main(void) {
         core0_heartbeat++;
         core0_stage = STAGE_COMMAND;
         check_tvc_reset();
-        if (disk_mode_active) {
+        disk_mode_poll();
+        if (disk_mode_active && hbf.pause && !emu_running) {
+            // LOCK + ESC: the TVC waits, the Commander changes the disks
+            emu_kind = EMU_KIND_DISK;
+            fill_silence(audio_buffers[0]);
+            fill_silence(audio_buffers[1]);
+            memset(tvc_overlay_fb, 0, sizeof(tvc_overlay_fb));
+            commander_open_mode(commander_mode());
+            emu_running = true;
+            video_mode = 3;
+        }
+        if (disk_mode_idle()) {
+            hbf.keys = tvc_kbd_matrix;
             // The TVC works on its own; the card reads the sectors for it.
-            // The disks are in PSRAM: the pendrive may even be pulled out.
+            // The disks are in PSRAM: the pendrive is only needed for writing.
             if (emu_running) {
                 emu_running = false;
+                video_mode = 0;
+                commander_close();
                 stop_audio();
             }
             hbf_poll();
@@ -906,7 +932,7 @@ int main(void) {
 
         if (emu_running) {
             // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host
-            while (!core0_vsync_trigger && emu_running && !disk_mode_active) {
+            while (!core0_vsync_trigger && emu_running && !disk_mode_idle()) {
                 core0_heartbeat++;
                 core0_stage = STAGE_USB;
                 usb_host_poll();
@@ -917,7 +943,7 @@ int main(void) {
             }
             core0_vsync_trigger = false;
 
-            if (!emu_running || disk_mode_active) continue;
+            if (!emu_running || disk_mode_idle()) continue;
 
             core0_stage = STAGE_AUDIO;
             // Queue the audio rendered during the previous frame (continuous playback)
@@ -987,7 +1013,10 @@ int main(void) {
             } else if (emu_kind == EMU_KIND_DISK) {
                 // Only the Commander has a picture; when the disk is ready, the
                 // TVC switches over (its bridge program reads REG_DISK_MODE)
-                if (!disk_mode_ready) commander_open_mode(commander_mode());
+                if (disk_mode_active) {
+                    video_mode = 0;             // opened by LOCK + ESC: the TVC goes on
+                    hbf.pause = false;
+                } else if (!disk_mode_ready) commander_open_mode(commander_mode());
             } else if (emu_kind == EMU_KIND_PRIMO) {
                 primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                     audio_buffers[audio_render_buf_idx],

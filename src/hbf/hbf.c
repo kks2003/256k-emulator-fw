@@ -7,10 +7,12 @@
 #define ST_TRACK0      0x04     // type I
 #define ST_NOT_FOUND   0x10     // type I: seek error
 #define ST_HEAD_LOADED 0x20     // type I
+#define ST_FAULT       0x20     // type III: write fault
 #define ST_PROTECTED   0x40
 #define ST_NOT_READY   0x80
 
 #define DRIVE_TRACKS   80
+#define TRACK_BYTES    6250     // one turn, MFM, 300 rpm
 
 hbf_t hbf;
 
@@ -34,6 +36,7 @@ void hbf_init(uint8_t *rom, uint8_t *ram, const uint8_t *module) {
 }
 
 void hbf_reset(void) {
+    hbf.pause = false;
     hbf.rom_page = 0;
     hbf.bank = 0;
     map_window();
@@ -42,9 +45,10 @@ void hbf_reset(void) {
     hbf.status = 0;
     hbf.type1 = true;
     hbf.wanted = false;
+    hbf.after_store = HBF_IDLE;
 }
 
-const char *hbf_insert(int drive, const uint8_t *image, size_t size) {
+const char *hbf_insert(int drive, uint8_t *image, size_t size, bool writable) {
     if (drive < 0 || drive >= HBF_DRIVES || !image) return "Nincs ilyen meghajtó";
     hbf_drive_t *d = &hbf.drive[drive];
     d->image = NULL;
@@ -69,15 +73,21 @@ const char *hbf_insert(int drive, const uint8_t *image, size_t size) {
     d->cylinders = (uint8_t)cyl;
     d->heads = (uint8_t)heads;
     d->sectors = (uint8_t)spt;
+    d->writable = writable;
     d->image = image;
     return NULL;
 }
 
-static hbf_drive_t *selected(void) {
+static int selected_index(void) {
     for (int i = 0; i < HBF_DRIVES; i++) {
-        if (hbf.param & (1u << i)) return &hbf.drive[i];
+        if (hbf.param & (1u << i)) return i;
     }
-    return NULL;
+    return -1;
+}
+
+static hbf_drive_t *selected(void) {
+    int i = selected_index();
+    return i < 0 ? NULL : &hbf.drive[i];
 }
 
 // Cylinder of the image under the head: 40 track disks need double steps
@@ -91,6 +101,72 @@ static void finish(uint8_t status) {
     hbf.intrq = true;
 }
 
+// The sector under the head with the numbers of the last command; -1: there is none
+static int32_t find_sector(const hbf_drive_t *d, uint32_t track, uint32_t sector) {
+    uint32_t side = hbf.param >> 7, cyl = cylinder(d);
+    if (cyl >= d->cylinders || side >= d->heads || cyl != track || sector < 1 || sector > d->sectors) return -1;
+    return (int32_t)((cyl * d->heads + side) * d->sectors + sector - 1u);
+}
+
+// Write sector: ask for the 512 bytes
+static void write_sector(void) {
+    const hbf_drive_t *d = selected();
+    uint8_t cmd = hbf.command;
+    int32_t lba = d ? find_sector(d, hbf.track, hbf.sector) : -1;
+    if (lba < 0 || ((cmd & 0x02) && ((cmd >> 3) & 1u) != (hbf.param >> 7))) {
+        finish(ST_NOT_FOUND);
+        return;
+    }
+    hbf.store_lba = (uint32_t)lba;
+    hbf.pos = 0;
+    hbf.drq = true;
+}
+
+static void store_sector(uint8_t then) {
+    hbf.drq = false;
+    hbf.after_store = then;
+    hbf.store_drive = (uint8_t)selected_index();
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    hbf.store = hbf.store + 1;
+}
+
+// One byte of the track that is formatted. F5 = sync, FE + 4 bytes = sector ID,
+// FB + 512 bytes = data, F7 = CRC; all other bytes are gaps.
+static void write_track(uint8_t v) {
+    hbf.track_pos++;
+    if (hbf.mark == 0xFE) {
+        hbf.id[hbf.id_pos++] = v;
+        if (hbf.id_pos == 4) {
+            hbf.mark = 0;
+            hbf_drive_t *d = selected();
+            // A 40 track image that gets 80 tracks: it grows (cylinder 0 is the same)
+            if (d && d->cylinders <= 42 && d->sectors == 9 && d->head_pos == 1 && hbf.id[0] == 1) {
+                d->cylinders = DRIVE_TRACKS;
+            }
+            int32_t lba = (d && hbf.id[3] == 2 && hbf.id[1] == hbf.param >> 7) ? find_sector(d, hbf.id[0], hbf.id[2]) : -1;
+            if (lba < 0) {                  // the image has no room for this format
+                finish(ST_FAULT);
+                return;
+            }
+            hbf.store_lba = (uint32_t)lba;
+        }
+    } else if (hbf.mark == 0xFB) {
+        hbf.buffer[hbf.pos++] = v;
+        if (hbf.pos == 512) {
+            hbf.mark = 0;
+            store_sector(HBF_TRACK);
+            return;
+        }
+    } else if (hbf.mark == 0xF5 && v != 0xF5) {
+        hbf.mark = (v == 0xFE || v == 0xFB) ? v : 0;
+        hbf.id_pos = 0;
+        hbf.pos = 0;
+    } else if (v == 0xF5) {
+        hbf.mark = 0xF5;
+    }
+    if (hbf.track_pos >= TRACK_BYTES) finish(0);
+}
+
 static void want_sector(void) {
     hbf.drq = false;
     hbf.wanted = false;
@@ -100,6 +176,16 @@ static void want_sector(void) {
 
 // Has Core 0 brought the sector?
 static void take_sector(void) {
+    if (hbf.after_store != HBF_IDLE && hbf.stored == hbf.store) {
+        uint8_t then = hbf.after_store;
+        hbf.after_store = HBF_IDLE;
+        if (then == HBF_NEXT_SECTOR) {
+            hbf.sector = hbf.sector + 1;
+            write_sector();
+        } else if (then == HBF_TRACK) {
+            hbf.drq = true;
+        } else finish(0);
+    }
     if (!hbf.wanted || hbf.served != hbf.request) return;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     hbf.wanted = false;
@@ -145,6 +231,7 @@ static void command(uint8_t cmd) {
     hbf.intrq = false;
     hbf.drq = false;
     hbf.wanted = false;                     // forget an unfinished one
+    hbf.after_store = HBF_IDLE;             // (a full buffer is stored all the same)
     if ((cmd & 0xF0) == 0xD0) {             // force interrupt
         if (hbf.status & ST_BUSY) hbf.status &= (uint8_t)~ST_BUSY;
         else { hbf.type1 = true; hbf.status = 0; }
@@ -158,8 +245,20 @@ static void command(uint8_t cmd) {
     hbf_drive_t *d = selected();
     hbf.type1 = false;
     if (!d || !d->image) finish(ST_NOT_READY);
-    else if ((cmd & 0xE0) == 0xA0 || (cmd & 0xF0) == 0xF0) finish(ST_PROTECTED);
     else if ((cmd & 0xF0) == 0xE0) finish(ST_NOT_FOUND);    // read track: not used by VT-DOS / UPM
+    else if ((cmd & 0xE0) == 0xA0 || (cmd & 0xF0) == 0xF0) {
+        if (!d->writable) finish(ST_PROTECTED);
+        else if (hbf.stored != hbf.store) finish(ST_NOT_FOUND);     // (cannot be: a retry helps)
+        else {
+            hbf.status = ST_BUSY;
+            if (cmd < 0xC0) write_sector();
+            else {
+                hbf.track_pos = 0;
+                hbf.mark = 0;
+                hbf.drq = true;
+            }
+        }
+    }
     else {
         hbf.status = ST_BUSY;
         want_sector();
@@ -176,7 +275,7 @@ uint8_t hbf_io_read(uint32_t reg) {
             if (!d || !d->image) st |= ST_NOT_READY;
             if (hbf.type1) {
                 static uint8_t turns;       // the index hole passes by now and then
-                if (d && d->image) st |= ST_PROTECTED | ((++turns & 0x1F) ? 0 : ST_INDEX);
+                if (d && d->image) st |= (d->writable ? 0 : ST_PROTECTED) | ((++turns & 0x1F) ? 0 : ST_INDEX);
                 if (d && d->head_pos == 0) st |= ST_TRACK0;
             } else if (hbf.drq) st |= 0x02;
             return st;
@@ -184,7 +283,7 @@ uint8_t hbf_io_read(uint32_t reg) {
         case 1: return hbf.track;
         case 2: return hbf.sector;
         case 3:
-            if (hbf.drq) {
+            if (hbf.drq && (hbf.command & 0xA0) != 0xA0) {
                 hbf.data = hbf.buffer[hbf.pos];
                 hbf.pos = hbf.pos + 1;
                 if (hbf.pos >= hbf.len) {
@@ -197,6 +296,7 @@ uint8_t hbf_io_read(uint32_t reg) {
             return hbf.data;
         case 4: return (uint8_t)((hbf.drq ? 0x80 : 0) | (hbf.intrq ? 0x01 : 0));
         case 9: return hbf.module ? 1 : 0;
+        case 12: return hbf.pause ? 1 : 0;
         default: return 0;
     }
 }
@@ -206,18 +306,38 @@ void hbf_io_write(uint32_t reg, uint8_t v) {
         case 0: command(v); break;
         case 1: hbf.track = v; break;
         case 2: hbf.sector = v; break;
-        case 3: hbf.data = v; break;
+        case 3:
+            hbf.data = v;
+            if (!hbf.drq) break;
+            if (hbf.command >= 0xF0) write_track(v);
+            else if ((hbf.command & 0xE0) == 0xA0) {
+                hbf.buffer[hbf.pos++] = v;
+                if (hbf.pos == 512) store_sector((hbf.command & 0x10) ? HBF_NEXT_SECTOR : HBF_END);
+            }
+            break;
         case 4: hbf.param = v; break;
         case 8: hbf.rom_page = (uint32_t)(v & 0x30u) << 8; map_window(); break;
         case 9:
             if (v == 0xF0) hbf.leave = true;
+            else if (v == 0xE1) hbf.pause = true;
             else { hbf.bank = v; map_window(); }
             break;
+        case 10: hbf.key_row = v & 15; break;
+        case 11: if (hbf.keys) hbf.keys[hbf.key_row] = v; break;
         default: break;
     }
 }
 
 void hbf_poll(void) {
+    if (hbf.store != hbf.stored) {
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        int drive = hbf.store_drive;
+        uint32_t lba = hbf.store_lba;
+        memcpy(hbf.drive[drive].image + lba * 512, hbf.buffer, 512);
+        hbf_sector_written(drive, lba);
+        __atomic_thread_fence(__ATOMIC_SEQ_CST);
+        hbf.stored = hbf.store;
+    }
     if (!hbf.wanted) return;
     uint32_t req = hbf.request;
     if (req == hbf.served) return;
@@ -233,11 +353,12 @@ void hbf_poll(void) {
             const uint8_t id[6] = { (uint8_t)cylinder(d), (uint8_t)side, turning, 2, 0, 0 };
             memcpy(hbf.buffer, id, sizeof(id));
             ok = true;
-        } else if (cylinder(d) == hbf.track && hbf.sector >= 1 && hbf.sector <= d->sectors &&
-                   (!(cmd & 0x02) || ((cmd >> 3) & 1u) == side)) {
-            size_t lba = ((size_t)cylinder(d) * d->heads + side) * d->sectors + hbf.sector - 1u;
-            memcpy(hbf.buffer, d->image + lba * 512, 512);
-            ok = true;
+        } else if (!(cmd & 0x02) || ((cmd >> 3) & 1u) == side) {
+            int32_t lba = find_sector(d, hbf.track, hbf.sector);
+            if (lba >= 0) {
+                memcpy(hbf.buffer, d->image + (size_t)lba * 512, 512);
+                ok = true;
+            }
         }
     }
     hbf.found = ok;

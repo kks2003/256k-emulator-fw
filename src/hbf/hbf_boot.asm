@@ -6,7 +6,8 @@
 ;
 ; Card I/O (base = $10 + $10 * slot): +9 write: what the window $C000-$DFFF shows
 ;   0 = disk ROM and RAM, 1/2 = first / second 8 kB of the DOS module,
-;   $F0 = leave the disk mode;  +9 read: 0 = BASIC, 1 = start the DOS module
+; $F0 = leave the disk mode, $E1 = the Commander (LOCK + ESC): then +10 / +11 write:
+;   number and state of a keyboard row, +12 read: 1 = the Commander is open;  +9 read: 0 = BASIC, 1 = start the DOS module
 
 PORT_BANK     equ 9
 HBF_SLOT_MEM  equ $DFFE        ; disk ROM variables: slot bits for port 3,
@@ -22,6 +23,8 @@ MENU_RAM      equ $4000
 	dw vt_loader_a, vt_loader_b - vt_loader_a
 	dw upm_loader_a, upm_loader_b - upm_loader_a
 	dw stubs_a, stubs_b - stubs_a
+	dw vt_keys_a, vt_keys_b - vt_keys_a
+	dw upm_keys_a, upm_keys_b - upm_keys_a
 	dw stub_port - $3D40 + 1, loader_src - $CF00 + 1
 
 ; ------------------------------------------------------------------------------
@@ -275,3 +278,101 @@ stub_int_end:                      ; end of an interrupt of the module
 	dephase
 stubs_b:
 	display "enter ", /H, stub_enter, " enter_i ", stub_enter_i, " leave_i ", stub_leave_i, " leave ", stub_leave, " disk ", stub_disk, " int_end ", stub_int_end
+
+; ------------------------------------------------------------------------------
+; LOCK + ESC: the Commander of the card over the running system. The end of the
+; keyboard scan of both modules (DJNZ / RET) jumps here: C = port 3 value of the
+; next row, IY = the 10 rows read (1 = pressed). The TVC stands still meanwhile.
+; ------------------------------------------------------------------------------
+	macro KEYS_CODE SCAN_LOOP, PORT_VAR, PORT_ADD
+	dec b
+	jp nz, SCAN_LOOP
+	bit 5, (iy+6)                  ; LOCK
+	ret z
+	bit 3, (iy+7)                  ; ESC
+	ret z
+	push de
+	ld a, c
+	sub 10
+	ld d, a                        ; slot bits for port 3
+	ld a, (PORT_VAR)
+	add a, PORT_ADD
+	ld e, a                        ; the bank port
+	ld a, i
+	push af
+	di
+	ld c, e
+	ld a, $E1
+	out (c), a
+.again:
+	ld b, 0
+.row:
+	ld a, d
+	or b
+	out ($03), a
+	in a, ($58)
+	cpl
+	ld c, e
+	inc c
+	out (c), b
+	inc c
+	out (c), a
+	inc b
+	ld a, b
+	cp 10
+	jr c, .row
+	ld a, 10
+.delay:                                ; ~10 ms
+	djnz .delay
+	dec a
+	jr nz, .delay
+	ld a, e
+	add a, 3
+	ld c, a
+	in a, (c)
+	or a
+	jr nz, .again
+.release:                              ; rows 5-7: the keys of the Commander
+	ld b, 5
+	ld c, 0
+.rel_row:
+	ld a, d
+	or b
+	out ($03), a
+	in a, ($58)
+	cpl
+	or c
+	ld c, a
+	inc b
+	bit 3, b
+	jr z, .rel_row
+	or a
+	jr nz, .release
+	push iy                        ; nothing was pressed
+	pop hl
+	ld b, 10
+.clear:
+	ld (hl), 0
+	inc hl
+	djnz .clear
+	pop af
+	jp po, .no_ei
+	ei
+.no_ei:
+	pop de
+	ret
+	endm
+
+vt_keys_a:
+	phase $D000                    ; unused bytes of the module, in the window
+vt_keys:
+	KEYS_CODE $C6A9, $3D41, 0
+	dephase
+vt_keys_b:
+
+upm_keys_a:
+	phase $4600                    ; unused bytes of the module
+upm_keys:
+	KEYS_CODE $5297, $42B3, PORT_BANK
+	dephase
+upm_keys_b:
