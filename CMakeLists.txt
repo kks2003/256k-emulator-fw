@@ -83,7 +83,7 @@ add_executable(256k-emulator-fw
 )
 
 pico_set_program_name(256k-emulator-fw "256k-emulator-fw")
-pico_set_program_version(256k-emulator-fw "0.23.0")
+pico_set_program_version(256k-emulator-fw "0.23.1")
 
 pico_set_binary_type(256k-emulator-fw copy_to_ram)
 
@@ -148,3 +148,11 @@ add_custom_command(
     COMMENT "Combining firmware slots into 256k-multi-fw.uf2"
 )
 add_custom_target(multi_fw_uf2 ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/256k-multi-fw.uf2)
+
+# Everything runs from RAM: code that need not be fast is compiled for size. The audio
+# ring makes .bss start at a multiple of 16 kB, so a little growth of the code may
+# cost 16 kB. (Not in the original firmware, which shares the FatFs sources.)
+set_source_files_properties(src/commander.c src/cartsave.c src/sysrom.c src/hbf/hbf_dos.c
+    src/hbf/disk_mode.c lib/fatfs/source/ff.c lib/fatfs/source/ffunicode.c
+    lib/fatfs/source/diskio_usb.c PROPERTIES COMPILE_OPTIONS
+    "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,256k-emulator-fw>:-Os>")
