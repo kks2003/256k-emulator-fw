@@ -17,6 +17,7 @@
 #include "a2600/a2600.h"
 #include "zx81/zx81.h"
 #include <string.h>
+#include "hbf/disk_mode.h"
 #include <stdio.h>
 #include <stdarg.h>
 
@@ -54,6 +55,8 @@ static int input_cooldown = 0;
 static bool lock_latched = false;
 static bool esc_latched = false;
 static bool save_latched = true;
+static bool b_latched = true;
+static int target_drive = 0;        // disk modes: 0 = A: (and start), 1 = B:
 
 // Last load error (shown under the file list), empty if none
 static char status_msg[64] = "";
@@ -86,7 +89,13 @@ static const commander_mode_info_t mode_info[COMMANDER_MODE_COUNT] = {
     [COMMANDER_MODE_NES]      = { "NINTENDO NES", ".NES" },
     [COMMANDER_MODE_A2600]    = { "ATARI 2600",   ".A26 .BIN" },
     [COMMANDER_MODE_ZX81]     = { "SINCLAIR ZX81", ".P .P81 .81" },
+    [COMMANDER_MODE_VTDOS]    = { "VT-DOS",       ".DSK .IMG" },
+    [COMMANDER_MODE_UPM]      = { "UPM",          ".DSK .IMG" },
 };
+
+static bool is_disk_mode(void) {
+    return mode == COMMANDER_MODE_VTDOS || mode == COMMANDER_MODE_UPM;
+}
 
 static bool is_listed_file(const char *name) {
     const char *e = mode_info[mode].exts;
@@ -309,6 +318,7 @@ void commander_open(void) {
     lock_latched = true;
     esc_latched = true;
     save_latched = true;
+    b_latched = true;
     status_msg[0] = '\0';
     bool saved = cartsave_flush();      // the game's battery RAM, before another one is loaded
     reload_directory();
@@ -389,6 +399,7 @@ static void load_gameboy_rom(const char *path) {
     cartsave_detach(&cartsave_nes);     // (the NES cartridge uses the same PSRAM area)
     nes_eject();
     gameboy_eject();                    // its ROM is overwritten now
+    disk_mode_eject();
     if (!load_file_to_psram(path, dst, max_size, &size)) return;
 
     const char *err = gameboy_start(size);
@@ -555,6 +566,23 @@ static void load_selected_file(spectrum_t *spec) {
              (plen > 0 && current_path[plen - 1] == '/') ? "" : "/",
              file_name(selected_idx));
 
+    if (is_disk_mode()) {
+        // RETURN: disk A: and start; B: only puts the disk into drive B:
+        size_t max_size = 0, size = 0;
+        uint8_t *dst = disk_mode_image_buffer(target_drive, &max_size);
+        if (!load_file_to_psram(full_path, dst, max_size, &size)) return;
+        const char *err = disk_mode_insert(target_drive, size);
+        if (!err && target_drive == 0) {
+            err = disk_mode_start(mode == COMMANDER_MODE_UPM ? HBF_UPM : HBF_VTDOS);
+        }
+        if (err) {
+            set_status("%s", err);
+            return;
+        }
+        status_msg[0] = '\0';
+        if (target_drive == 0) commander_close();
+        return;
+    }
     if (mode == COMMANDER_MODE_GAMEBOY) {
         load_gameboy_rom(full_path);
         return;
@@ -601,6 +629,7 @@ static void load_selected_file(spectrum_t *spec) {
         size_t max_size = 0, size = 0;
         cartsave_detach(&cartsave_nes);
         nes_eject();                    // its ROM is overwritten now
+        disk_mode_eject();
         uint8_t *dst = nes_rom_buffer(&max_size);
         if (!load_file_to_psram(full_path, dst, max_size, &size)) return;
         const char *err = nes_load_cart(size);
@@ -741,6 +770,22 @@ void commander_update(spectrum_t *spec, const uint8_t *tvc_matrix) {
         }
     } else {
         save_latched = false;
+    }
+
+    // B (row 6, bit 0): the disk goes to drive B:
+    if ((r6 & 0x01) && is_disk_mode()) {
+        if (!b_latched) {
+            b_latched = true;
+            if (file_count > 0 && selected_idx < file_count && !is_directory(selected_idx)) {
+                target_drive = 1;
+                load_selected_file(spec);
+                target_drive = 0;
+            }
+            input_cooldown = 12;
+            return;
+        }
+    } else {
+        b_latched = false;
     }
 
     if (input_cooldown > 0) {
@@ -1028,10 +1073,12 @@ void commander_render(uint8_t *fb) {
 
     // Help (rows 22..23)
     draw_text(fb, 1, row + 1, "FEL/LE: lép   BAL/JOBB: lapoz", TEXT_COLS, C_FRAME, C_BG);
-    draw_text(fb, 1, row + 2, "RETURN/TŰZ: betölt ESC: vissza", TEXT_COLS, C_FRAME, C_BG);
+    draw_text(fb, 1, row + 2, is_disk_mode() ? "RETURN: indít  ALT+ESC: menü" : "RETURN/TŰZ: betölt ESC: vissza", TEXT_COLS, C_FRAME, C_BG);
 
     // Status line (row 25): the last error or the name of the save, if any
-    draw_text(fb, 1, row + 3, mode == COMMANDER_MODE_SPECTRUM ? "M: játékállás mentése (.SNA)" : "",
+    draw_text(fb, 1, row + 3, mode == COMMANDER_MODE_SPECTRUM ? "M: játékállás mentése (.SNA)"
+              : is_disk_mode() ? (disk_mode_has_disk(1) ? "B: lemezcsere a B:-ben (van)" : "B: lemez a B: meghajtóba")
+              : "",
               TEXT_COLS, C_FRAME, C_BG);
     draw_text(fb, 1, row + 4, status_msg, TEXT_COLS,
               strncmp(status_msg, "Mentve", 6) == 0 ? C_TITLE : C_ERROR, C_BG);

@@ -34,7 +34,9 @@ void commander_toggle(void);
 #define COMMANDER_MODE_NES      11 // .NES cartridges (kept in PSRAM)
 #define COMMANDER_MODE_A2600    12 // Atari 2600 .A26 / .BIN cartridges
 #define COMMANDER_MODE_ZX81     13 // Sinclair ZX81 .P programs
-#define COMMANDER_MODE_COUNT    14
+#define COMMANDER_MODE_VTDOS    14 // .DSK / .IMG disks for VT-DOS (hbf/disk_mode.h)
+#define COMMANDER_MODE_UPM      15 // .DSK / .IMG disks for UPM
+#define COMMANDER_MODE_COUNT    16
 void commander_open_mode(int mode);
 int commander_mode(void);
 

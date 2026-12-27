@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.22.2`** – 15 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Sinclair ZX81, Amstrad CPC 6128), USB pendrive-ról betöltve, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.23.0`** – 15 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Sinclair ZX81, Amstrad CPC 6128), USB pendrive-ról betöltve, lemezes mód a TVC saját VT-DOS és UPM rendszeréhez, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -38,6 +38,8 @@ A TVC ebben a felállásban „retro terminálként” működik:
 | J | Jupiter Ace | `.TAP` | `jupace.rom` | ⏳ |
 | Z | Sinclair ZX81 (16 kB) | `.P` `.P81` `.81` | `zx81.rom` | ⏳ |
 | A | Amstrad CPC 6128 | `.DSK` `.CDT` `.SNA` | `cpc6128.rom`, `amsdos.rom` | ⏳ |
+| V | VT-DOS 1.2 (a TVC-n fut) | `.DSK` `.IMG` lemezkép | `hbf.rom` (1.2), `vtdos12.rom` | ⏳ |
+| U | UPM (a TVC-n fut) | `.DSK` `.IMG` lemezkép | `hbf.rom` (1.2), `upm.rom` | ⏳ |
 
 ✅ = a valódi kártyán kipróbálva, ⏳ = hoszt-tesztelve, a kártyás teszt még hátravan.
 
@@ -71,7 +73,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 │   ├── tvc_rom/              # TVC oldali menü (Z80, sjasmplus) és C fejléce
 │   ├── spectrum/             # Z80 mag, Spectrum 48K/128K, ULA, kazetta (TAP/TZX)
 │   ├── gameboy.c             # Game Boy (Peanut-GB + minigb_apu)
-│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/  nes/  a2600/  zx81/
+│   ├── primo/  ht1080z/  sg1000/  coleco/  msx/  sms/  jupace/  cpc/  nes/  a2600/  zx81/  hbf/
 │   ├── m6502.c               # 6502 mag (NES, Atari 2600)
 │   ├── tms9918.c  sn76489.c  ay8912.c
 │   └── emu_mem.c  sysrom.c  usb_host.c
@@ -185,6 +187,18 @@ Amstrad CPC 6128: Z80 4 MHz, 128 kB RAM, Gate Array (mode 0/1/2, 27 szín), CRTC
 - **Kép:** a 320 / 640 pont széles CPC képet a firmware a 256 pontos overlay-re kicsinyíti (a mode 0 és mode 1 játékok jól néznek ki, a 80 oszlopos mode 2 szöveg nehezen olvasható); a 27 színt a TVC 16 színéből a legközelebbivel mutatja.
 - **Billentyűk:** felirat szerint; ALT = COPY, Ü = TAB, Ö = CAPS LOCK, Ó = CLR; botkormány = CPC joystick 1 és a kurzorbillentyűk, FIRE / É = tűz 1, ACC / Á = tűz 2; külső botkormány = joystick 2.
 
+### 💽 VT-DOS és UPM (menü [V] / [U])
+
+Ez nem emulált gép: a rendszer magán a TVC-n fut, a kártya pedig úgy viselkedik, mint a HBF lemezkártya (WD1793 vezérlő, 16 kB lemez-ROM, 4 kB RAM). A programmodul nem kell a gépbe, a firmware a modul tartalmát a kártyáról adja be a TVC memóriájába.
+
+- **TVC:** 64k+ kell hozzá (az UPM a második videomemória-lapot, a VT-DOS a 0. lapra lapozható U3-at használja; ez utóbbi módosított 64k-n is megvan). Más gépen a lemezes BASIC indul el.
+- **ROM-ok a pendrive `/roms/` mappájában** (mind 16 kB): `hbf.rom` (az 1.2-es lemez-ROM, mindkét rendszerhez ez kell), `vtdos12.rom` és `upm.rom` (a programmodulok, `.crt` kiterjesztéssel is jók).
+- **Indítás:** a menüben V vagy U, majd a Commanderben a lemezkép: **RETURN** = az A: meghajtóba és indul, **B** = a B: meghajtóba (ezt előbb). 360 és 720 kB-os képek.
+- **RESET:** a rendszer újraindul ugyanazokkal a lemezekkel. RESET, és közben **ESC** nyomva: vissza a normál kártyához (`EXT 0` = menü). RESET **SPACE**-szel: BASIC a lemezkártyával.
+- A lemezek egyelőre **írásvédettek**.
+
+A programmodulok javításai a `src/hbf/hbf_dos.c` és `hbf_boot.asm` fájlban vannak; az UPM áthelyezési táblázatát a `tools/upm_reloc.py` készíti.
+
 ### 🎮 Game Boy (menü [5])
 
 A ROM-ot (`.gb` / `.gbc`, csak DMG-kompatibilis játékok) a USB Commander tölti be a pendrive-ról a kártya 8 MB-os PSRAM-jába. Az emulátor a [Peanut-GB](https://github.com/deltabeard/Peanut-GB) (MIT) könyvtár. A kép 160×144 pixel, 4 szürke árnyalattal, középen. A hangot a Peanut-GB-hez készült [minigb_apu](https://github.com/deltabeard/Peanut-GB/tree/master/examples/sdl2/minigb_apu) (MIT) emulálja. Az elemes cartridge-ek mentése `.sav` fájlba kerül a ROM mellé.
@@ -270,6 +284,8 @@ A menüben a **fel/le kurzorbillentyűkkel (vagy a botkormánnyal)** lehet lépn
 | J | Jupiter Ace |
 | Z | Sinclair ZX81 |
 | A | Amstrad CPC 6128 |
+| V | VT-DOS 1.2 (lemezkép) |
+| U | UPM (lemezkép) |
 | B / ESC | vissza a TVC BASIC-be |
 
 A menü a legutóbb választott ponton nyílik meg újra. Az eredeti firmware-re váltás kérdésére `I` vagy RETURN = igen.

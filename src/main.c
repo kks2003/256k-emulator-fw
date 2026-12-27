@@ -29,6 +29,8 @@
 #include "nes/nes.h"
 #include "a2600/a2600.h"
 #include "zx81/zx81.h"
+#include "hbf/hbf.h"
+#include "hbf/disk_mode.h"
 #include "spectrum/spectrum.h"
 #include "spectrum/spectrum_ula.h"
 #include "tvc_rom/tvc_boot_rom.h"
@@ -95,6 +97,7 @@ static uint audio_pwm_slice;
 #define REG_EMU_COMMAND       0xD0
 #define REG_FW_SLOTS          0xD8 // read: bit n = firmware slot n holds a valid image
 #define REG_FW_DIAG           0xD9 // 0xD9..0xDB read: last firmware switch (fw_select.h)
+#define REG_DISK_MODE         0xDC // read: 1 = disks ready; write: become the disk card (hbf/disk_mode.h)
 #define REG_EMU_KBD_BASE      0xE0 // 0xE0..0xE9: Direct 10 keyboard matrix rows (Row 0..9)
 
 // -----------------------------------------------------------------------------
@@ -140,7 +143,7 @@ static volatile uint8_t pending_boot_slot = 0;   // firmware slot to switch to
 static volatile uint8_t fw_slots_valid = 0;
 
 // Which emulator runs while emu_running (Core 0 only)
-typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC, EMU_KIND_NES, EMU_KIND_A2600, EMU_KIND_ZX81 } emu_kind_t;
+typedef enum { EMU_KIND_SPECTRUM = 0, EMU_KIND_GAMEBOY, EMU_KIND_PRIMO, EMU_KIND_HT1080Z, EMU_KIND_SG1000, EMU_KIND_COLECO, EMU_KIND_MSX, EMU_KIND_SMS, EMU_KIND_JUPACE, EMU_KIND_CPC, EMU_KIND_NES, EMU_KIND_A2600, EMU_KIND_ZX81, EMU_KIND_DISK } emu_kind_t;
 static emu_kind_t emu_kind = EMU_KIND_SPECTRUM;
 
 static uint gfx_offset;
@@ -174,7 +177,7 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
     if ((gpios & (1u << PIN_EXPn)) == 0) {
         uint16_t addr = (uint16_t)((gpios >> PIN_A0) & 0x1FFF);
         if ((gpios & (1u << PIN_RD)) == 0) {
-            uint8_t data = tvc_rom_space[addr];
+            uint8_t data = disk_mode_active ? hbf_mem_read(addr) : tvc_rom_space[addr];
             set_data_out(data);
             enable_data_bus();
             gpio_acknowledge_irq(PIN_EXPn, GPIO_IRQ_EDGE_FALL);
@@ -184,6 +187,9 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 tight_loop_contents();
             }
             disable_data_bus();
+        } else if (disk_mode_active) {
+            hbf_mem_write(addr, get_data_in());
+            gpio_acknowledge_irq(PIN_EXPn, GPIO_IRQ_EDGE_FALL);
         } else if (addr >= 0x1800) {
             // Write to card RAM ($D800 - $DFFF)
             tvc_rom_space[addr] = get_data_in();
@@ -196,12 +202,14 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
 
     // 3. SLOTn: TVC accessing Slot I/O Ports ($10..$17, $20..$27, etc.)
     if ((gpios & (1u << PIN_SLOTn)) == 0) {
-        uint8_t port_offset = (uint8_t)((gpios >> PIN_A0) & 0x07);
+        uint8_t port_offset = (uint8_t)((gpios >> PIN_A0) & 0x0F);
 
         if ((gpios & (1u << PIN_RD)) == 0) {
             // SLOT READ
             uint8_t data = 0;
-            if ((port_offset & 0x03) == 0) {
+            if (disk_mode_active) {
+                data = hbf_io_read(port_offset);
+            } else if ((port_offset & 0x03) == 0) {
                 data = register_select;
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) data = video_mode;
@@ -209,6 +217,7 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 else if (register_select == REG_FW_SLOTS) data = fw_slots_valid;
                 else if (register_select >= REG_FW_DIAG && register_select < REG_FW_DIAG + 3)
                     data = fw_select_diag[register_select - REG_FW_DIAG];
+                else if (register_select == REG_DISK_MODE) data = disk_mode_ready ? 1 : 0;
             }
             set_data_out(data);
             enable_data_bus();
@@ -220,7 +229,15 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
         } else {
             // SLOT WRITE
             uint8_t data = get_data_in();
-            if ((port_offset & 0x03) == 0) {
+            if (disk_mode_active) {
+                hbf_io_write(port_offset, data);
+                if (hbf.leave) {            // back to the menu
+                    hbf.leave = false;
+                    register_select = 0;
+                    disk_mode_ready = false;
+                    disk_mode_active = false;
+                }
+            } else if ((port_offset & 0x03) == 0) {
                 register_select = data;
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) {
@@ -232,6 +249,11 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                         pending_boot_slot = data - EMU_CMD_BOOT_SLOT_BASE;
                     } else {
                         pending_emu_cmd = data;
+                    }
+                } else if (register_select == REG_DISK_MODE) {
+                    if (disk_mode_ready) {
+                        video_mode = 0;
+                        disk_mode_active = true;
                     }
                 } else if (register_select >= REG_EMU_KBD_BASE && register_select < (REG_EMU_KBD_BASE + 10)) {
                     tvc_kbd_matrix[register_select - REG_EMU_KBD_BASE] = data;
@@ -538,6 +560,7 @@ static void process_emu_command(void) {
     switch (cmd) {
         case 0: // Stop
             emu_running = false;
+            disk_mode_ready = false;
             commander_close();
             stop_audio();
             break;
@@ -658,6 +681,16 @@ static void process_emu_command(void) {
             emu_running = true;
             break;
         }
+        case 0x20: // VT-DOS and UPM: the TVC runs them, the card is the disk drive
+        case 0x21:
+            emu_kind = EMU_KIND_DISK;
+            disk_mode_ready = false;
+            fill_silence(audio_buffers[0]);
+            fill_silence(audio_buffers[1]);
+            memset(tvc_overlay_fb, 0, sizeof(tvc_overlay_fb));
+            commander_open_mode(cmd == 0x21 ? COMMANDER_MODE_UPM : COMMANDER_MODE_VTDOS);
+            emu_running = true;
+            break;
         case 5: // Nintendo Game Boy (ROM from the pendrive, see gameboy.h)
             emu_kind = EMU_KIND_GAMEBOY;
             fill_silence(audio_buffers[0]);
@@ -690,6 +723,8 @@ static void check_tvc_reset(void) {
             // card (no EXT menu) or crashed it.
             // The overlay PIO belongs to Core 1: video_mode = 0 makes it
             // switch the overlay off (EXTC = 1) at the end of the frame.
+            if (disk_mode_active) hbf_reset();      // (its ROM and disks stay)
+            else disk_mode_ready = false;
             video_mode = 0;
             emu_running = false;
             pending_emu_cmd = EMU_CMD_NONE;
@@ -819,13 +854,28 @@ int main(void) {
         core0_heartbeat++;
         core0_stage = STAGE_COMMAND;
         check_tvc_reset();
+        if (disk_mode_active) {
+            // The TVC works on its own; the card reads the sectors for it.
+            // The disks are in PSRAM: the pendrive may even be pulled out.
+            if (emu_running) {
+                emu_running = false;
+                stop_audio();
+            }
+            hbf_poll();
+            static uint32_t usb_time;
+            if (time_us_32() - usb_time > 1000) {
+                usb_time = time_us_32();
+                usb_host_poll();
+            }
+            continue;
+        }
         process_emu_command();
         core0_stage = STAGE_USB;
         cartsave_poll();
 
         if (emu_running) {
             // Wait for 50 Hz VSYNC trigger from Core 1 while continuously polling USB Host
-            while (!core0_vsync_trigger && emu_running) {
+            while (!core0_vsync_trigger && emu_running && !disk_mode_active) {
                 core0_heartbeat++;
                 core0_stage = STAGE_USB;
                 usb_host_poll();
@@ -836,7 +886,7 @@ int main(void) {
             }
             core0_vsync_trigger = false;
 
-            if (!emu_running) continue;
+            if (!emu_running || disk_mode_active) continue;
 
             core0_stage = STAGE_AUDIO;
             // Queue the audio rendered during the previous frame (continuous playback)
@@ -898,11 +948,15 @@ int main(void) {
                            emu_kind == EMU_KIND_MSX || emu_kind == EMU_KIND_SMS ||
                            emu_kind == EMU_KIND_JUPACE || emu_kind == EMU_KIND_CPC ||
                            emu_kind == EMU_KIND_NES || emu_kind == EMU_KIND_A2600 ||
-                           emu_kind == EMU_KIND_ZX81) {
+                           emu_kind == EMU_KIND_ZX81 || emu_kind == EMU_KIND_DISK) {
                     // Commander closed: clear its leftovers in the border
                     memset(tvc_overlay_fb[0], 0, sizeof(tvc_overlay_fb[0]));
                     memset(tvc_overlay_fb[1], 0, sizeof(tvc_overlay_fb[1]));
                 }
+            } else if (emu_kind == EMU_KIND_DISK) {
+                // Only the Commander has a picture; when the disk is ready, the
+                // TVC switches over (its bridge program reads REG_DISK_MODE)
+                if (!disk_mode_ready) commander_open_mode(commander_mode());
             } else if (emu_kind == EMU_KIND_PRIMO) {
                 primo_run_tvc_frame(tvc_overlay_fb[fb_render_idx],
                                     audio_buffers[audio_render_buf_idx],

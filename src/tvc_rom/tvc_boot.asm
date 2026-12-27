@@ -32,6 +32,7 @@ REG_SCREEN_VIDEOMODE        equ $A0
 REG_EMU_COMMAND             equ $D0     ; 0: Stop, 1: Run ZX Spectrum, 2: Reset
 REG_FW_DIAG                 equ $D9     ; $D9..$DB olvasas: a legutobbi firmware-valtas allapota
 REG_FW_SLOTS                equ $D8     ; olvasas: n. bit = az n. firmware-slot ervenyes
+REG_DISK_MODE               equ $DC     ; olvasas: 1 = a lemez kesz; iras: a kartya lemezkartya lesz
 REG_EMU_KBD_BASE            equ $E0     ; $E0..$E9: TVC matrix sorok (0..9) közvetlen regiszterei
 
 PORT02_SHADOW               equ $0003
@@ -61,7 +62,7 @@ PAPER_VAR                   equ $0B4E
 BORDER_VAR                  equ $0B4F
 
 ; Menu kinezet
-MENU_ITEMS                  equ 17
+MENU_ITEMS                  equ 19
 MENU_ENTRY                  equ 5      ; gyorsgomb + kezelo + szoveg
 MENU_ROW0                   equ 3
 MENU_COL                    equ 2
@@ -768,6 +769,14 @@ start_nes:
 	ld a, 2                    ; Nintendo NES (.NES a pendrive-rol)
 	jr launch_emu
 
+start_vtdos:
+	ld a, $20                  ; VT-DOS (lemezkep a pendrive-rol)
+	jr launch_emu
+
+start_upm:
+	ld a, $21                  ; UPM
+	jr launch_emu
+
 start_gg:
 	ld a, 13                   ; Sega Game Gear (cartridge a pendrive-rol)
 	jr launch_emu
@@ -838,7 +847,7 @@ bridge_loop:
 	cpl
 	and $09                    ; ALT es ESC bitek
 	cp $09                     ; Mindketto le van nyomva egyszerre?
-	jr nz, .no_exit
+	jp nz, .no_exit
 
 	; ALT+ESC lenyomva -> Varjuk meg, amig felengedik az ESC-et vagy ALT-ot!
 .wait_esc_up:
@@ -880,6 +889,16 @@ bridge_loop:
 	jp show_menu
 
 .no_exit:
+	; Lemezes mod: ha a Commander betoltotte a lemezt, a kartya atvalt
+	ld a, (card_base_port)
+	ld c, a
+	ld a, REG_DISK_MODE
+	out (c), a
+	inc c
+	in a, (c)
+	dec a
+	jr z, start_disk_mode
+
 	; Rovid kesleltetes (~10 ms)
 	ld h, 10
 .delay_outer:
@@ -889,7 +908,27 @@ bridge_loop:
 	dec h
 	jr nz, .delay_outer
 
-	jr bridge_loop
+	jp bridge_loop
+
+; A kartya ablakaban ezutan a lemez-ROM latszik: a TVC RAM-jabol valtunk at,
+; utana hideg RESET. C = a kartya 2. portja (REG_DISK_MODE mar ki van valasztva)
+start_disk_mode:
+	ld hl, disk_switch_code
+	ld de, FW_SWITCH_RAM
+	ld b, a                    ; 0
+	push bc
+	ld bc, disk_switch_code_end - disk_switch_code
+	ldir
+	ld hl, cold_reset_code
+	ld bc, fw_switch_code_end - cold_reset_code
+	ldir
+	pop bc
+	jp FW_SWITCH_RAM
+disk_switch_code:
+	out (c), a
+.wait:                             ; kozben kikapcsol az overlay
+	djnz .wait
+disk_switch_code_end:
 
 ; ------------------------------------------------------------------------------
 ; SZÖVEG KIÍRÓ SEGÉDRUTIN (RST 30h / $21)
@@ -927,9 +966,8 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.22.2 USB pendrive", 0
-	db 2, 20, INK_TITLE, "==============================", 0
-	db 2, 21, INK_TEXT, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
+	db 2, 2, INK_TEXT,  "v0.23.0 USB pendrive", 0
+	db 2, 22, INK_TITLE, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
 	db 0
 
 ; Menupontok: gyorsgomb, kezelo, szoveg (24 karakterre kitoltve)
@@ -982,6 +1020,12 @@ menu_table:
 	db 'A'
 	dw start_cpc
 	dw txt_cpc
+	db 'V'
+	dw start_vtdos
+	dw txt_vtdos
+	db 'U'
+	dw start_upm
+	dw txt_upm
 	db 'B'
 	dw menu_exit
 	dw txt_basic
@@ -1002,19 +1046,21 @@ txt_gg:        db "Sega Game Gear          ", 0
 txt_jupace:    db "Jupiter Ace             ", 0
 txt_zx81:      db "Sinclair ZX81           ", 0
 txt_cpc:       db "Amstrad CPC 6128        ", 0
+txt_vtdos:     db "VT-DOS 1.2 (lemezk", e_, "p)   ", 0
+txt_upm:       db "UPM (lemezk", e_, "p)          ", 0
 txt_basic:     db "Vissza a TVC BASIC-be   ", 0
 
 msg_confirm_orig:
-	db "Eredeti 256k++ FW. Vissza:\r\n"
+	db "Eredeti 256k++ FW. Vissza:     \r\n"
 	db "EXT 0,1  Indulhat? (I/N)", 0
 
 msg_no_orig:
-	db "Az eredeti firmware hi", a_, "nyzik!\r\n"
+	db "Az eredeti firmware hi", a_, "nyzik!     \r\n"
 	db "T", oe_, "ltsd fel: 256k-multi-fw.uf2\r\n"
 	db "(nyomj meg egy gombot)", 0
 
 msg_switching:
-	db A_, "tv", a_, "lt", a_, "s, a TVC ", u_, "jraindul...   \r\n"
+	db A_, "tv", a_, "lt", a_, "s, a TVC ", u_, "jraindul...    \r\n"
 	db "                              ", 0
 
 msg_exit:
