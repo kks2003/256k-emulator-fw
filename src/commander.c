@@ -19,6 +19,7 @@
 #include <string.h>
 #include "hbf/disk_mode.h"
 #include <stdio.h>
+#include "pico/stdlib.h"
 #include <stdarg.h>
 
 extern const uint8_t sinclair_48k_rom[];
@@ -60,6 +61,10 @@ static int target_drive = 0;        // disk modes: 0 = A: (and start), 1 = B:
 
 // Last load error (shown under the file list), empty if none
 static char status_msg[64] = "";
+static bool status_good = false;    // not an error: another colour
+static char disk_name[2][28];       // disk modes: what is in drive A: and B:
+static uint8_t *shown_fb = NULL;    // the picture on the screen now
+static void draw_status(uint8_t *fb);
 
 // What the Commander loads: Spectrum snapshots or Game Boy ROMs.
 // Each mode remembers its own folder.
@@ -115,6 +120,14 @@ static void set_status(const char *fmt, ...) {
     va_start(ap, fmt);
     vsnprintf(status_msg, sizeof(status_msg), fmt, ap);
     va_end(ap);
+    status_good = false;
+}
+
+// A message that must be seen before the next frame is drawn (while a file is
+// read): goes straight into the picture that is on the screen
+static void show_now(void) {
+    status_good = true;
+    if (shown_fb && active) draw_status(shown_fb);
 }
 
 // Bounce buffer for copying files from the pendrive into PSRAM: every file
@@ -315,6 +328,7 @@ void commander_open(void) {
     // The LOCK press that opened us (from the Spectrum keyboard handler) is
     // still held: treat LOCK/ESC as already pressed, otherwise the very next
     // frame would close the Commander again. They re-arm on release.
+    shown_fb = NULL;                    // not drawn yet
     lock_latched = true;
     esc_latched = true;
     save_latched = true;
@@ -374,7 +388,14 @@ static bool load_file_to_psram(const char *path, uint8_t *dst, size_t max_size, 
 
     // Through a RAM bounce buffer: USB/FatFS should not DMA into PSRAM
     size_t done = 0;
+    int shown = -1;
     while (done < fsize) {
+        int percent = (int)(done * 100 / fsize / 5) * 5;
+        if (percent != shown) {
+            shown = percent;
+            set_status("Betöltés... %d%%", percent);
+            show_now();
+        }
         UINT chunk = (UINT)((fsize - done) < sizeof(sna_buffer) ? (fsize - done) : sizeof(sna_buffer));
         UINT bytes_read = 0;
         res = f_read(&fil, sna_buffer, chunk, &bytes_read);
@@ -387,6 +408,8 @@ static bool load_file_to_psram(const char *path, uint8_t *dst, size_t max_size, 
         done += bytes_read;
     }
     f_close(&fil);
+    set_status("Betöltve, ellenőrzés...");
+    show_now();
     *out_size = (size_t)fsize;
     return true;
 }
@@ -523,6 +546,7 @@ static void quick_save(const spectrum_t *spec) {
     snprintf(reselect, sizeof(reselect), "%s", name);
     reload_directory();
     set_status("Mentve: %s", name);
+    status_good = true;
 }
 
 static void load_selected_file(spectrum_t *spec) {
@@ -571,7 +595,18 @@ static void load_selected_file(spectrum_t *spec) {
         size_t max_size = 0, size = 0;
         uint8_t *dst = disk_mode_image_buffer(target_drive, &max_size);
         if (!load_file_to_psram(full_path, dst, max_size, &size)) return;
+        disk_name[target_drive][0] = '\0';
         const char *err = disk_mode_insert(target_drive, size);
+        if (!err) {
+            // cut to the line, not inside a letter
+            char *n = disk_name[target_drive];
+            snprintf(n, sizeof(disk_name[0]), "%s", file_name(selected_idx));
+            size_t l = strlen(n);
+            if (l == sizeof(disk_name[0]) - 1) {
+                while (l > 0 && ((uint8_t)n[l] & 0xC0) == 0x80) l--;
+                n[l] = '\0';
+            }
+        }
         if (!err && target_drive == 0) {
             err = disk_mode_start(mode == COMMANDER_MODE_UPM ? HBF_UPM : HBF_VTDOS);
         }
@@ -579,8 +614,16 @@ static void load_selected_file(spectrum_t *spec) {
             set_status("%s", err);
             return;
         }
-        status_msg[0] = '\0';
-        if (target_drive == 0) commander_close();
+        if (target_drive == 0) {
+            set_status("Rendben, a TVC újraindul...");
+            show_now();
+            sleep_ms(1200);             // (the TVC waits for disk_mode_ready)
+            disk_mode_ready = true;
+            commander_close();
+        } else {
+            set_status("Rendben, B: lemez betéve");
+            status_good = true;
+        }
         return;
     }
     if (mode == COMMANDER_MODE_GAMEBOY) {
@@ -1075,11 +1118,17 @@ void commander_render(uint8_t *fb) {
     draw_text(fb, 1, row + 1, "FEL/LE: lép   BAL/JOBB: lapoz", TEXT_COLS, C_FRAME, C_BG);
     draw_text(fb, 1, row + 2, is_disk_mode() ? "RETURN: indít  ALT+ESC: menü" : "RETURN/TŰZ: betölt ESC: vissza", TEXT_COLS, C_FRAME, C_BG);
 
+    char b_line[48] = "B gomb: lemez a B:-be is";
+    if (disk_mode_has_disk(1)) snprintf(b_line, sizeof(b_line), "B: %s", disk_name[1]);
+
     // Status line (row 25): the last error or the name of the save, if any
     draw_text(fb, 1, row + 3, mode == COMMANDER_MODE_SPECTRUM ? "M: játékállás mentése (.SNA)"
-              : is_disk_mode() ? (disk_mode_has_disk(1) ? "B: lemezcsere a B:-ben (van)" : "B: lemez a B: meghajtóba")
-              : "",
+              : is_disk_mode() ? b_line : "",
               TEXT_COLS, C_FRAME, C_BG);
-    draw_text(fb, 1, row + 4, status_msg, TEXT_COLS,
-              strncmp(status_msg, "Mentve", 6) == 0 ? C_TITLE : C_ERROR, C_BG);
+    draw_status(fb);
+    shown_fb = fb;                      // (main.c shows it at once)
+}
+
+static void draw_status(uint8_t *fb) {
+    draw_text(fb, 1, LIST_ROW + VISIBLE_FILES + 5, status_msg, TEXT_COLS, status_good ? C_TITLE : C_ERROR, C_BG);
 }

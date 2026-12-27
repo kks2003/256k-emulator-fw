@@ -28,6 +28,7 @@ const char *disk_mode_insert(int drive, size_t size);
 void disk_mode_eject(void);             // the PSRAM is needed for something else
 bool disk_mode_has_disk(int drive);
 
-const char *disk_mode_start(hbf_system_t system);   // NULL or an error text
+// NULL or an error text; then disk_mode_ready = true lets the TVC start
+const char *disk_mode_start(hbf_system_t system);
 
 #endif // DISK_MODE_H

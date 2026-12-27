@@ -56,6 +56,5 @@ const char *disk_mode_start(hbf_system_t system) {
     for (int i = 0; i < HBF_DRIVES; i++) {
         if (image_size[i]) hbf_insert(i, image(i), image_size[i]);
     }
-    disk_mode_ready = true;
     return NULL;
 }
