@@ -1,7 +1,7 @@
 # 256k-emulator-fw
 
 **Multi-emulátor firmware a Videoton TVC256k++ bővítőkártyához (Raspberry Pi RP2350B)**  
-**Verzió: `v0.23.1`** – 15 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Sinclair ZX81, Amstrad CPC 6128), USB pendrive-ról betöltve, lemezes mód a TVC saját VT-DOS és UPM rendszeréhez, és az eredeti TVC256k++ firmware választható második firmware-ként.
+**Verzió: `v0.23.2`** – 15 gép (ZX Spectrum 48K/128K, Game Boy, Primo A-64, HT-1080Z, Sega SG-1000, ColecoVision, MSX1, Sega Master System, Game Gear, Nintendo NES, Atari 2600, Jupiter Ace, Sinclair ZX81, Amstrad CPC 6128), USB pendrive-ról betöltve, lemezes mód a TVC saját VT-DOS és UPM rendszeréhez, és az eredeti TVC256k++ firmware választható második firmware-ként.
 
 ---
 
@@ -39,7 +39,7 @@ A TVC ebben a felállásban „retro terminálként” működik:
 | Z | Sinclair ZX81 (16 kB) | `.P` `.P81` `.81` | `zx81.rom` | ⏳ |
 | A | Amstrad CPC 6128 | `.DSK` `.CDT` `.SNA` | `cpc6128.rom`, `amsdos.rom` | ⏳ |
 | V | VT-DOS 1.2 (a TVC-n fut) | `.DSK` `.IMG` lemezkép | `hbf.rom` (1.2), `vtdos12.rom` | ⏳ |
-| U | UPM (a TVC-n fut) | `.DSK` `.IMG` lemezkép | `hbf.rom` (1.2), `upm.rom` | ⏳ |
+| U | UPM (a TVC-n fut) | `.DSK` `.IMG` lemezkép | `hbf.rom` (1.2), `upm.rom` | ✅ |
 
 ✅ = a valódi kártyán kipróbálva, ⏳ = hoszt-tesztelve, a kártyás teszt még hátravan.
 

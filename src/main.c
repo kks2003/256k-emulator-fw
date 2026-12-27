@@ -170,14 +170,57 @@ static inline uint8_t get_data_in(void) {
 // -----------------------------------------------------------------------------
 // BUS & HARDWARE RESET INTERRUPT HANDLER (IO_IRQ_BANK0 on Core 0)
 // -----------------------------------------------------------------------------
+
+// The WR line goes low in the TVC's writes: seen in the menu, before the disk mode
+static volatile bool wr_line_works = false;
+
+// Disk mode. Not every access without RD is a write: a refresh cycle (address I:R)
+// selects the window too when I points into it, as with VT-DOS, and so may an
+// interrupt acknowledge select a port. Those would overwrite the disk card's RAM or
+// registers, so RD or WR is waited for; neither comes in them.
+static void __not_in_flash_func(disk_mode_bus)(uint32_t gpios) {
+    const bool memory = (gpios & (1u << PIN_EXPn)) == 0;
+    const uint pin = memory ? PIN_EXPn : PIN_SLOTn;
+    const uint32_t addr = gpios >> PIN_A0;
+    gpio_acknowledge_irq(pin, GPIO_IRQ_EDGE_FALL);
+    if (gpios & (1u << pin)) return;
+    while (wr_line_works && (gpios & (1u << PIN_RD)) && (gpios & (1u << PIN_WR))) {
+        gpios = sio_hw->gpio_in;
+        if (gpios & (1u << pin)) return;            // over: no data in this cycle
+    }
+    if ((gpios & (1u << PIN_RD)) == 0) {
+        set_data_out(memory ? hbf_mem_read(addr & 0x1FFF) : hbf_io_read(addr & 0x0F));
+        enable_data_bus();
+        while ((sio_hw->gpio_in & (1u << PIN_RD)) == 0) {
+            tight_loop_contents();
+        }
+        disable_data_bus();
+    } else if (memory) {
+        hbf_mem_write(addr & 0x1FFF, get_data_in());
+    } else {
+        hbf_io_write(addr & 0x0F, get_data_in());
+        if (hbf.leave) {                            // back to the menu
+            hbf.leave = false;
+            register_select = 0;
+            disk_mode_ready = false;
+            disk_mode_active = false;
+        }
+        gpio_xor_mask(1u << PIN_LED);               // activity
+    }
+}
+
 static void __not_in_flash_func(irq_handler_bus)(void) {
     uint32_t gpios = sio_hw->gpio_in;
+    if (disk_mode_active) {
+        disk_mode_bus(gpios);
+        return;
+    }
 
     // 1. EXPn: TVC Reading / Writing Extension Memory ($C000 - $DFFF, 8 KB)
     if ((gpios & (1u << PIN_EXPn)) == 0) {
         uint16_t addr = (uint16_t)((gpios >> PIN_A0) & 0x1FFF);
         if ((gpios & (1u << PIN_RD)) == 0) {
-            uint8_t data = disk_mode_active ? hbf_mem_read(addr) : tvc_rom_space[addr];
+            uint8_t data = tvc_rom_space[addr];
             set_data_out(data);
             enable_data_bus();
             gpio_acknowledge_irq(PIN_EXPn, GPIO_IRQ_EDGE_FALL);
@@ -187,9 +230,6 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
                 tight_loop_contents();
             }
             disable_data_bus();
-        } else if (disk_mode_active) {
-            hbf_mem_write(addr, get_data_in());
-            gpio_acknowledge_irq(PIN_EXPn, GPIO_IRQ_EDGE_FALL);
         } else if (addr >= 0x1800) {
             // Write to card RAM ($D800 - $DFFF)
             tvc_rom_space[addr] = get_data_in();
@@ -202,14 +242,12 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
 
     // 3. SLOTn: TVC accessing Slot I/O Ports ($10..$17, $20..$27, etc.)
     if ((gpios & (1u << PIN_SLOTn)) == 0) {
-        uint8_t port_offset = (uint8_t)((gpios >> PIN_A0) & 0x0F);
+        uint8_t port_offset = (uint8_t)((gpios >> PIN_A0) & 0x07);
 
         if ((gpios & (1u << PIN_RD)) == 0) {
             // SLOT READ
             uint8_t data = 0;
-            if (disk_mode_active) {
-                data = hbf_io_read(port_offset);
-            } else if ((port_offset & 0x03) == 0) {
+            if ((port_offset & 0x03) == 0) {
                 data = register_select;
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) data = video_mode;
@@ -229,15 +267,8 @@ static void __not_in_flash_func(irq_handler_bus)(void) {
         } else {
             // SLOT WRITE
             uint8_t data = get_data_in();
-            if (disk_mode_active) {
-                hbf_io_write(port_offset, data);
-                if (hbf.leave) {            // back to the menu
-                    hbf.leave = false;
-                    register_select = 0;
-                    disk_mode_ready = false;
-                    disk_mode_active = false;
-                }
-            } else if ((port_offset & 0x03) == 0) {
+            if ((sio_hw->gpio_in & ((1u << PIN_WR) | (1u << PIN_SLOTn))) == 0) wr_line_works = true;
+            if ((port_offset & 0x03) == 0) {
                 register_select = data;
             } else if ((port_offset & 0x03) == 1) {
                 if (register_select == REG_SCREEN_VIDEOMODE) {

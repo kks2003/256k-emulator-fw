@@ -46,9 +46,11 @@ typedef struct {
     volatile uint8_t command, status, track, sector, data;
     volatile uint8_t param;     // register x4
     volatile bool drq, intrq, type1;
-    volatile uint32_t request;  // a sector is wanted: number of the request
-    volatile uint32_t served;   // the last one that was served
-    volatile uint16_t pos, len;
+    uint16_t pos, len;
+    // Core 1 asks for a sector (wanted, request), Core 0 copies it and answers with
+    // the number of the request (served, last); all other registers are Core 1's
+    volatile bool wanted, found;
+    volatile uint32_t request, served;
     uint8_t buffer[512];
 } hbf_t;
 

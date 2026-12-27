@@ -41,7 +41,7 @@ void hbf_reset(void) {
     hbf.drq = hbf.intrq = false;
     hbf.status = 0;
     hbf.type1 = true;
-    hbf.request = hbf.served;
+    hbf.wanted = false;
 }
 
 const char *hbf_insert(int drive, const uint8_t *image, size_t size) {
@@ -93,8 +93,25 @@ static void finish(uint8_t status) {
 
 static void want_sector(void) {
     hbf.drq = false;
-    hbf.pos = hbf.len = 0;
-    hbf.request = hbf.request + 1;
+    hbf.wanted = false;
+    hbf.request = hbf.request + 1;          // (never the number of an older one)
+    hbf.wanted = true;
+}
+
+// Has Core 0 brought the sector?
+static void take_sector(void) {
+    if (!hbf.wanted || hbf.served != hbf.request) return;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    hbf.wanted = false;
+    if (!hbf.found) {
+        finish(ST_NOT_FOUND);
+        return;
+    }
+    bool address = (hbf.command & 0xF0) == 0xC0;
+    if (address) hbf.sector = hbf.buffer[0];
+    hbf.pos = 0;
+    hbf.len = address ? 6 : 512;
+    hbf.drq = true;
 }
 
 // The head moves at once; the software only waits for BUSY to go away
@@ -127,7 +144,7 @@ static void command(uint8_t cmd) {
     hbf.command = cmd;
     hbf.intrq = false;
     hbf.drq = false;
-    hbf.request = hbf.served;               // forget an unfinished one
+    hbf.wanted = false;                     // forget an unfinished one
     if ((cmd & 0xF0) == 0xD0) {             // force interrupt
         if (hbf.status & ST_BUSY) hbf.status &= (uint8_t)~ST_BUSY;
         else { hbf.type1 = true; hbf.status = 0; }
@@ -150,6 +167,7 @@ static void command(uint8_t cmd) {
 }
 
 uint8_t hbf_io_read(uint32_t reg) {
+    take_sector();
     switch (reg) {
         case 0: {
             hbf.intrq = false;
@@ -200,8 +218,10 @@ void hbf_io_write(uint32_t reg, uint8_t v) {
 }
 
 void hbf_poll(void) {
+    if (!hbf.wanted) return;
     uint32_t req = hbf.request;
     if (req == hbf.served) return;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     static uint8_t turning;                 // the sector that passes by (read address)
     const hbf_drive_t *d = selected();
     uint8_t cmd = hbf.command;
@@ -220,18 +240,7 @@ void hbf_poll(void) {
             ok = true;
         }
     }
-    // Core 1 may have been given another command meanwhile; it only looks at the
-    // buffer after drq, which is set last
+    hbf.found = ok;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (hbf.request != req) return;
-    hbf.served = req;
-    if (ok) {
-        hbf.pos = 0;
-        hbf.len = ((cmd & 0xF0) == 0xC0) ? 6 : 512;
-        if ((cmd & 0xF0) == 0xC0) hbf.sector = hbf.buffer[0];
-        __atomic_thread_fence(__ATOMIC_SEQ_CST);
-        hbf.drq = true;
-    } else {
-        finish(ST_NOT_FOUND);
-    }
+    hbf.served = req;           // too late (another command came): Core 1 ignores it
 }
