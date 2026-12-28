@@ -50,6 +50,9 @@ filehandle_save             equ CARD_RAM_BASE + 12  ; 6 byte: atmeneti tarolo IS
 launch_cmd                  equ CARD_RAM_BASE + 18  ; 1 byte: REG_EMU_COMMAND (1=Spectrum, 4=Commander, 5=Game Boy)
 menu_sel                    equ CARD_RAM_BASE + 19  ; 1 byte: kivalasztott menupont
 saved_border                equ CARD_RAM_BASE + 20  ; 1 byte: a BASIC keretszine
+ext5_call                   equ CARD_RAM_BASE + 21  ; 1 byte: 1 = EXT 5 (azonnal az eredeti firmware)
+
+EXT5_VECTOR                 equ $0021 + 5*2         ; USRTAB: az EXT 5 rutin cime
 
 ; TVC OS rendszerhivasok (RST 30h) es rendszervaltozok
 F_EDCHOUT                   equ $21    ; editor karakter-kiiras (C)
@@ -202,7 +205,7 @@ setup_ext:
 
 	push de
 	ld hl, common_jump_code
-	ld bc, common_jump_code_end - common_jump_code
+	ld bc, ext5_entry_end - common_jump_code
 	ldir                       ; Atmasoljuk a common_jump_code-ot a page 0 RAM-ba
 	pop hl                     ; HL = jump_code cime
 
@@ -250,7 +253,13 @@ call_position:
 	pop af
 	ei
 	ret
-common_jump_code_end:
+; EXT 5: ugyanaz a belepes, CY = 1 jelzessel (a TVC BASIC az EXT rutinokat CY = 0-val
+; hivja). A kartya 48 bajtos munkateruleten ennek itt meg van hely.
+ext5_entry:
+	scf
+	jr common_jump_code
+ext5_entry_end:
+	assert ext5_entry_end - common_jump_code <= $20
 
 temporary_isr:
 	ld (filehandle_save), hl
@@ -291,6 +300,17 @@ temporary_isr:
 	inc hl
 	ld (hl), d
 
+	; EXT 5: egybol az eredeti firmware, ha mas nem foglalta el
+	ld hl, (EXT5_VECTOR)
+	ld a, h
+	or l
+	jr nz, .ext5_used
+	ld hl, (jump_code_addr)
+	ld de, ext5_entry - common_jump_code
+	add hl, de
+	ld (EXT5_VECTOR), hl
+.ext5_used:
+
 	; Visszaallitjuk az eredeti ISR rutint ($0038)
 	ld hl, (orig_isr)
 	ld ($0038), hl
@@ -310,6 +330,9 @@ temporary_isr:
 ext_code:
 	pop hl                     ; return address
 	ld b, a
+	ld a, 0
+	rla                        ; CY: EXT 5
+	ld (ext5_call), a
 	ld a, (PORT02_SHADOW)
 	push af
 	ld a, (PORT03_SHADOW)
@@ -324,7 +347,12 @@ ext_code:
 	ld (saved_border), a
 	ei
 
-	call show_menu             ; Megnyitjuk a menut
+	ld a, (ext5_call)
+	or a
+	call z, show_menu          ; Megnyitjuk a menut
+	ld a, (ext5_call)
+	or a
+	call nz, ext5_original
 
 	di
 	ret
@@ -629,16 +657,28 @@ FW_SWITCH_RAM               equ $4000
 CMD_BOOT_ORIGINAL           equ $11    ; REG_EMU_COMMAND $10 + slot: az 1. slot (eredeti firmware) inditasa
 COLD_FLAG                   equ $0B22  ; $FF: hideg RESET kell (TVC ROM lista)
 
-boot_original_fw:
-	; Van-e ervenyes eredeti firmware (1. slot) a kartya flash-en?
+; EXT 5: kerdes nelkul az eredeti firmware; ha nincs a kartyan, a menu jon be
+ext5_original:
+	call orig_present
+	jp z, show_menu
+	ld hl, msg_ext5
+	call print_cstring
+	jr start_original_fw
+
+; NZ: ervenyes az eredeti firmware (1. slot) a kartya flash-en
+orig_present:
 	ld a, (card_base_port)
 	ld c, a
 	ld a, REG_FW_SLOTS
 	out (c), a
 	inc c
 	in a, (c)
-	dec c
 	bit 1, a
+	ret
+
+boot_original_fw:
+	; Van-e ervenyes eredeti firmware (1. slot) a kartya flash-en?
+	call orig_present
 	jr nz, .orig_present
 	ld hl, msg_no_orig
 	call print_msg
@@ -668,6 +708,7 @@ boot_original_fw:
 	ld hl, msg_switching
 	call print_msg
 
+start_original_fw:
 	di
 	; A kodot a TVC RAM-jaba masoljuk, es beirjuk a kartya I/O portjat
 	ld hl, fw_switch_code
@@ -966,7 +1007,7 @@ menu_palette:
 ; Statikus szovegek: oszlop, sor, INK, szoveg, 0 ... 0
 menu_static:
 	db 2, 1, INK_TITLE, "TVC256k++  MULTI-EMUL", A_, "TOR", 0
-	db 2, 2, INK_TEXT,  "v0.24.1 USB pendrive", 0
+	db 2, 2, INK_TEXT,  "v0.24.2 USB pendrive", 0
 	db 2, 22, INK_TITLE, "FEL/LE: l", e_, "p  RETURN/T", UU_, "Z: ind", i_, "t", 0
 	db 0
 
@@ -1062,6 +1103,9 @@ msg_no_orig:
 msg_switching:
 	db A_, "tv", a_, "lt", a_, "s, a TVC ", u_, "jraindul...    \r\n"
 	db "                              ", 0
+
+msg_ext5:
+	db "Eredeti 256k++ firmware...", 13, 10, 0
 
 msg_exit:
 	db "\r\n  Visszat", e_, "r", e_, "s a BASIC-be...\r\n\r\n", 0

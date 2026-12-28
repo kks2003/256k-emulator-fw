@@ -309,7 +309,7 @@ A `256k-multi-fw.uf2` a flash első 1 MB-jába két firmware-t ír; a meglévő 
 | 0 | `0x10000000` | multi-emulátor (bekapcsoláskor ez indul) |
 | 1 | `0x10080000` | eredeti TVC256k++ firmware v0.25 ([dikdom/tvc256kplusplus](https://github.com/dikdom/tvc256kplusplus)) |
 
-A menü első, **[1] Eredeti 256k++ firmware** pontja (megerősítés: `I`) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: a TVC BASIC-ben **`EXT x,1`** (`x` ugyanaz a szám, amivel a kártyát hívod, pl. `EXT 0,1`); a sima `EXT x` az eredeti kártya parancssorát indítja. Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
+A menü első, **[1] Eredeti 256k++ firmware** pontja (megerősítés: `I`), vagy a TVC BASIC-ben az **`EXT 5`** (kérdés nélkül, menü nélkül) újraindítja a kártyát az eredeti firmware-rel, a TVC pedig kb. 3 másodperc múlva hidegindítást csinál. Visszatérés a multi-emulátorra: a TVC BASIC-ben **`EXT x,1`** (`x` ugyanaz a szám, amivel a kártyát hívod, pl. `EXT 0,1`); a sima `EXT x` az eredeti kártya parancssorát indítja. Részletek: [`orig-fw/README.md`](orig-fw/README.md), [`src/fw_select.h`](src/fw_select.h).
 
 ---
 
